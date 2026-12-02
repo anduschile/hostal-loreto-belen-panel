@@ -286,6 +286,49 @@ export function effectiveDates(line: { dates?: string[] | null }, checkIn?: stri
     return Array.isArray(line.dates) && line.dates.length > 0 ? sortDates(line.dates) : rangeDates(checkIn, checkOut);
 }
 
+/** Modalidad con que el usuario eligió las fechas de una línea. Es solo un metadato: las noches salen siempre de `dates`. */
+export const DATE_MODES = ["rango", "recurrente", "libre"] as const;
+export type DateMode = (typeof DATE_MODES)[number];
+
+/** Valor desconocido -> undefined (el metadato es opcional; uno inválido se descarta sin error). */
+export function normalizeDateMode(v: unknown): DateMode | undefined {
+    return (DATE_MODES as readonly unknown[]).includes(v) ? (v as DateMode) : undefined;
+}
+
+/** true si las fechas son noches consecutivas. */
+export function isContiguousDates(dates: string[]): boolean {
+    const s = sortDates(dates);
+    return s.every((d, i) => i === 0 || toMs(d) - toMs(s[i - 1]) === DAY_MS);
+}
+
+/** true si las fechas son exactamente las que genera una recurrencia (sus días de semana, entre la primera y la última). */
+export function isExactRecurrence(dates: string[]): boolean {
+    if (dates.length === 0) return false;
+    const s = sortDates(dates);
+    const wds = Array.from(new Set(s.map(weekdayOf)));
+    return recurringDates(s[0], s[s.length - 1], wds).join(",") === s.join(",");
+}
+
+/**
+ * Modalidad con la que se abre una línea guardada, sin tocar sus fechas.
+ *  - Si hay una modalidad guardada Y es compatible con las fechas (rango: consecutivas; recurrente: la recurrencia las
+ *    reproduce exactamente; libre: siempre), se respeta.
+ *  - Si no (cotizaciones antiguas o metadato incompatible): consecutivas -> rango; recurrencia exacta con cada día de
+ *    la semana repetido al menos 2 veces -> recurrente; cualquier otra cosa -> libre.
+ */
+export function inferDateMode(dates: string[], saved?: unknown): DateMode {
+    const m = normalizeDateMode(saved);
+    if (dates.length === 0) return m ?? "rango";
+    if (m === "libre") return "libre";
+    if (m === "rango" && isContiguousDates(dates)) return "rango";
+    if (m === "recurrente" && isExactRecurrence(dates)) return "recurrente";
+    if (isContiguousDates(dates)) return "rango";
+    const s = sortDates(dates);
+    const wds = Array.from(new Set(s.map(weekdayOf)));
+    const repeatsEach = wds.every((w) => s.filter((d) => weekdayOf(d) === w).length >= 2);
+    return repeatsEach && isExactRecurrence(dates) ? "recurrente" : "libre";
+}
+
 /** Período de la cotización: check_in = fecha mínima, check_out = fecha máxima + 1 día. */
 export function periodFromDates(allDates: string[]): { check_in: string; check_out: string } | null {
     if (allDates.length === 0) return null;

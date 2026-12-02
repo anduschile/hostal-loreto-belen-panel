@@ -4,10 +4,11 @@ import { useMemo, useRef, useState } from "react";
 import { Trash2, AlertTriangle, X, Search } from "lucide-react";
 import { toast } from "sonner";
 import DateRangeField from "@/components/quotes/DateRangeField";
+import MultiDateField from "@/components/quotes/MultiDateField";
 import {
     COMPANY_DISCOUNT_LABEL, MANUAL_DISCOUNT_LABEL, MAX_NIGHTS_PER_LINE, OCCUPANCIES, OCCUPANCY_LABELS, addDays, calculateQuote, discountLabel, formatDateDMY, ivaRateFromNet, withTableIva,
-    describeDates, effectiveDates, normalizePassengers, passengersError, normalizeDiscountType, periodFromDates, rangeDates, recurringDates, validateDates, weekdayOf,
-    type DiscountMode, type DiscountType, type Occupancy, type RateTable,
+    describeDates, effectiveDates, inferDateMode, normalizePassengers, passengersError, normalizeDiscountType, periodFromDates, rangeDates, recurringDates, validateDates, weekdayOf,
+    type DateMode, type DiscountMode, type DiscountType, type Occupancy, type RateTable,
 } from "@/lib/quotes/calc";
 import type { QuoteRow } from "@/lib/quotes/service";
 
@@ -24,7 +25,7 @@ export type FormSettings = { validity_days: number; validity_provisional: boolea
 type FormLine = {
     occupancy: Occupancy; rooms: string; rate: string; // rate "" -> usa la tabla (se lee como valor con IVA)
     rateMode: "neto" | "con_iva";                      // cómo se interpreta `rate` cuando se escribe a mano
-    mode: "rango" | "recurrente";
+    mode: DateMode;                                    // «libre»: fechas sueltas y bloques (solo usa `dates`)
     rStart: string; rEnd: string;                      // modo Rango: entrada y salida de la línea
     weekdays: number[]; from: string; to: string;      // modo Recurrente (0 = domingo)
     dates: string[];
@@ -45,11 +46,10 @@ const blankLine = (rangeStart = "", rangeEnd = ""): FormLine => ({
 function lineFromRow(l: QuoteRow["lines"][number], q: QuoteRow): FormLine {
     const dates = effectiveDates(l, q.check_in, q.check_out);
     const first = dates[0] ?? "", last = dates[dates.length - 1] ?? "";
-    const contiguous = dates.length > 0 && dates.length === rangeDates(first, addDays(last, 1)).length;
     return {
         occupancy: l.occupancy, rooms: String(l.rooms), rate: l.rate_with_iva ? String(l.rate_with_iva) : l.rate_override ? String(l.rate_override) : "",
         rateMode: l.rate_with_iva ? "con_iva" : "neto",
-        mode: contiguous || dates.length === 0 ? "rango" : "recurrente",
+        mode: inferDateMode(dates, l.date_mode), // respeta el modo guardado si es compatible con las fechas; no regenera nada
         rStart: first, rEnd: first ? addDays(last, 1) : "",
         weekdays: Array.from(new Set(dates.map(weekdayOf))), from: first, to: last, dates,
         passengers: normalizePassengers(l.passengers).join("\n"),
@@ -184,12 +184,22 @@ export default function QuoteForm({
         const w = lines[i].weekdays;
         setRecurring(i, { weekdays: w.includes(n) ? w.filter((x) => x !== n) : [...w, n] });
     };
-    const setLineMode = (i: number, mode: "rango" | "recurrente") => {
+    // Fechas libres: `dates` es la única fuente; los datos de Rango/Recurrente se mantienen alineados para un cambio de modalidad posterior.
+    const setFree = (i: number, dates: string[]) => {
+        const s = [...dates].sort(), first = s[0] ?? "", last = s[s.length - 1] ?? "";
+        setLine(i, { mode: "libre", dates: s, rStart: first, rEnd: first ? addDays(last, 1) : "", from: first, to: last, weekdays: Array.from(new Set(s.map(weekdayOf))) });
+    };
+    const setLineMode = (i: number, mode: DateMode) => {
         const l = lines[i];
-        // al cambiar de modo se regenera desde los datos de ese modo (si los hay); si no, se conservan las fechas actuales
-        if (mode === "rango" && l.rStart && l.rEnd) setRange(i, l.rStart, l.rEnd);
-        else if (mode === "recurrente" && l.from && l.to && l.weekdays.length) setRecurring(i, {});
-        else setLine(i, { mode });
+        if (mode === l.mode) return;
+        if (mode === "libre") return setLine(i, { mode }); // conserva las fechas tal cual
+        // al cambiar de modalidad se regenera desde los datos de esa modalidad (si los hay); si no, se conservan las fechas actuales
+        const regenerated = mode === "rango" && l.rStart && l.rEnd ? rangeDates(l.rStart, l.rEnd)
+            : mode === "recurrente" && l.from && l.to && l.weekdays.length ? recurringDates(l.from, l.to, l.weekdays) : null;
+        if (!regenerated) return setLine(i, { mode });
+        if (l.dates.length > 0 && regenerated.join(",") !== [...l.dates].sort().join(",")
+            && !window.confirm(`Al cambiar a «${mode === "rango" ? "Rango" : "Recurrente"}» las ${l.dates.length} fechas elegidas se reemplazarán por ${regenerated.length}. ¿Continuar?`)) return;
+        if (mode === "rango") setRange(i, l.rStart, l.rEnd); else setRecurring(i, {});
     };
     // Calendario general (opcional): rellena las líneas sin fechas
     const onGeneralRange = (s: string, e: string) => {
@@ -232,7 +242,7 @@ export default function QuoteForm({
                     company_id: companyIdToSave, company_name: companyName, company_rut: rut, contact_name: contact, contact_email: email,
                     ...(periodFromDates(lines.flatMap((l) => l.dates)) ?? { check_in: "", check_out: "" }), validity_days: Number(validity), conditions, notes,
                     discount_mode: effMode, discount_type: manType, discount_value: Number(manValue) || 0, discount_reason: manReason,
-                    lines: lines.map((l) => ({ occupancy: l.occupancy, rooms: Number(l.rooms), dates: l.dates, ...rateFields(l), passengers: l.passengers.split("\n") })),
+                    lines: lines.map((l) => ({ occupancy: l.occupancy, rooms: Number(l.rooms), dates: l.dates, date_mode: l.mode, ...rateFields(l), passengers: l.passengers.split("\n") })),
                 }),
             });
             const json = await res.json();
@@ -368,9 +378,9 @@ export default function QuoteForm({
                                     <div className="space-y-2">
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className="text-xs text-slate-500">Fechas:</span>
-                                            {(["rango", "recurrente"] as const).map((m) => (
+                                            {(["rango", "recurrente", "libre"] as const).map((m) => (
                                                 <label key={m} className="flex items-center gap-1 text-sm">
-                                                    <input type="radio" name={`mode-${i}`} checked={l.mode === m} onChange={() => setLineMode(i, m)} /> {m === "rango" ? "Rango" : "Recurrente"}
+                                                    <input type="radio" name={`mode-${i}`} checked={l.mode === m} onChange={() => setLineMode(i, m)} /> {m === "rango" ? "Rango" : m === "recurrente" ? "Recurrente" : "Fechas libres"}
                                                 </label>
                                             ))}
                                         </div>
@@ -379,6 +389,8 @@ export default function QuoteForm({
                                                 <label className="text-xs text-slate-500">Entrada → Salida</label>
                                                 <div><DateRangeField mode="rango" start={l.rStart} end={l.rEnd} onChange={(s, e) => setRange(i, s, e)} /></div>
                                             </div>
+                                        ) : l.mode === "libre" ? (
+                                            <MultiDateField dates={l.dates} onChange={(d) => setFree(i, d)} />
                                         ) : (
                                             <div className="space-y-2">
                                                 <div className="flex gap-1" role="group" aria-label="Días de la semana">
