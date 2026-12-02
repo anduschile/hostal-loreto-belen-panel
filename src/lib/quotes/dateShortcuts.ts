@@ -114,3 +114,50 @@ export function nextRangeSelection(start: string, end: string, clicked: string, 
     if (clicked === start && mode === "recurrente") return { start, end: clicked };
     return { start: clicked, end: "" };
 }
+
+// ---- Selección libre de fechas (modo «Fechas libres») ----
+// Todas devuelven listas nuevas, ordenadas y sin duplicados. Trabajan con texto AAAA-MM-DD (sin Date).
+
+/** Máximo de noches por línea (el mismo de calc.ts: MAX_NIGHTS_PER_LINE). */
+export const MAX_FREE_DATES = 366;
+
+/** Ordena y quita duplicados. */
+export function normalizeFreeDates(dates: string[]): string[] {
+    return Array.from(new Set(dates)).sort();
+}
+
+/** Todas las fechas entre `a` y `b`, ambas incluidas, en cualquier orden. [] si alguna no es válida o el bloque excede el máximo. */
+export function blockDates(a: string, b: string): string[] {
+    if (!parseIso(a) || !parseIso(b)) return [];
+    const [from, to] = a <= b ? [a, b] : [b, a];
+    const out: string[] = [];
+    for (let d = from; d <= to; d = nextDay(d)) {
+        out.push(d);
+        if (out.length > MAX_FREE_DATES) return [];
+    }
+    return out;
+}
+
+/** Agrega la fecha si no está; la quita si ya está. Sin pasar del máximo: si no cabe devuelve la lista sin cambios. */
+export function toggleFreeDate(dates: string[], iso: string): string[] {
+    if (!parseIso(iso)) return normalizeFreeDates(dates);
+    if (dates.includes(iso)) return normalizeFreeDates(dates.filter((d) => d !== iso));
+    const next = normalizeFreeDates([...dates, iso]);
+    return next.length > MAX_FREE_DATES ? normalizeFreeDates(dates) : next;
+}
+
+/** Une un bloque [a, b] a la selección (los días ya elegidos no se duplican). `null` si el resultado superaría el máximo o el bloque no es válido. */
+export function addBlock(dates: string[], a: string, b: string): string[] | null {
+    const block = blockDates(a, b);
+    if (block.length === 0) return null;
+    const next = normalizeFreeDates([...dates, ...block]);
+    return next.length > MAX_FREE_DATES ? null : next;
+}
+
+/** Quita de la selección todos los días del bloque [a, b]. `null` si el bloque no es válido. */
+export function removeBlock(dates: string[], a: string, b: string): string[] | null {
+    const block = blockDates(a, b);
+    if (block.length === 0) return null;
+    const out = new Set(block);
+    return normalizeFreeDates(dates.filter((d) => !out.has(d)));
+}

@@ -24,7 +24,7 @@ Cambios chicos, acotados, sobre funcionalidad que ya existe y funciona.
 
 - [ ] **TypeScript en modo `strict: false`** y `ignoreBuildErrors: true` en `tsconfig.json` / `next.config.ts`. Migrar a `strict: true` de forma incremental (`noImplicitAny` → `strictNullChecks` → resto), no de golpe.
 - [ ] **`ReservationFormModal.tsx` de 88 KB en un solo archivo.** Componente monolítico, difícil de mantener. Candidato a refactor en subcomponentes.
-- [ ] **Sin tests** (unitarios ni E2E) en todo el proyecto. Mínimo viable: tests E2E con Playwright para flujos críticos (crear reserva, check-in, facturación, flujo de menús).
+- [ ] **Tests: cobertura parcial (diagnóstico anterior desactualizado).** Ya existe una suite unitaria (`npm test`, runner nativo de Node + `tsx`) con 244 pruebas aprobadas: cotizaciones, API pública, reservas (solapamientos, rangos, zonas horarias, cambios de estado) y utilidades. Sigue faltando cobertura E2E de interfaz (p. ej. Playwright) para flujos críticos: crear reserva, check-in, facturación, menús y formularios de cotización.
 - [ ] **Políticas RLS completamente abiertas** (`USING true`) en todo el sistema, incluidas las 4+ tablas nuevas del módulo de menús. Cualquier usuario autenticado puede hacer cualquier operación sobre cualquier tabla. Para datos sensibles (huéspedes, pagos), debería filtrarse por rol real vía `hostal_users.supabase_user_id` (UUID, comparable con `auth.uid()`).
 - [ ] **14 vulnerabilidades reportadas por `npm audit`** (1 low, 7 moderate, 6 high). Revisar caso por caso, no aplicar `npm audit fix --force` ciegamente — algunas pueden requerir actualizar paquetes principales (Next.js, React) que necesitan testing posterior.
 - [ ] **Inconsistencia de formato en `/api/companies`.** Devuelve un array plano (`[...]`) mientras el resto del sistema usa `{ ok, data }`. Esto causó el mismo bug en 3 componentes distintos durante este módulo (`MenuPriceManager`, `MealConsumptionTable`, `MealServiceReport`). Evaluar estandarizar el endpoint, midiendo antes el impacto en componentes existentes que ya lo consumen como array plano.
@@ -91,6 +91,41 @@ Para referencia rápida de lo que se sumó al módulo original:
 - Catálogo de menús limpiado de datos de prueba (19 de junio): quedan solo los 4 platos reales creados por Fernando, con formato y descripción normalizados.
 - Agregar huésped manual a un servicio ya programado (20 de junio): cubre el caso de funcionarios que van solo a comer sin estar alojados en el hostal. Modal con búsqueda de huésped existente o creación al vuelo (reusa `createGuest`), selector de empresa (incluye "Particular"), `reservation_id: null` soportado sin romper reportes ni resolución de precio. Endpoint nuevo `POST /api/meal-services/[id]/consumption/manual`, con validación de duplicados.
 - Nomenclatura de opciones uniformizada a A/B (28 de junio): antes el mensaje de WhatsApp decía "Opción 1/2" mientras la tabla de gestión y los contadores usaban "Opción A/B", generando confusión. Ahora los 3 lugares (mensaje real, preview del modal, tabla de gestión) usan A/B de forma consistente, y la columna "Estado" de la tabla muestra el nombre real del plato junto a la letra (ej. "B: Pollo estofado con arroz graneado y ensalada") en vez de solo la letra sola.
+
+---
+
+## 7. Módulo de Cotizaciones
+
+### 7.1. LB-COT-01 — Fechas libres (discontinuas) por pasajero
+
+- **Solicitado por:** Fernando, el 30/11/2026.
+- **Estado:** Implementado y validado funcionalmente de forma manual (02/12/2026); pendiente de commit y publicación (requiere autorización explícita).
+- **Validaciones realizadas:** caso Juan Pérez (7, 8, 10, 18 y 19 de dic. 2026 = 5 noches; 1 Single a $35.000 neto → subtotal $175.000, IVA $33.250, total $208.250); advertencia al cambiar de modalidad y cancelación que conserva la selección; compatibilidad de la modalidad recurrente; dos PDF revisados (fechas y montos correctos); PDF generado en memoria con 20 noches repartidas en 4 meses (1 página, neto $700.000, total $833.000); el calendario general opcional solo rellena líneas sin fechas; `npm test` (244/244) y `npm run build` en verde; `git diff --check` solo advierte por los finales de línea CRLF propios de `calc.ts` (sin errores con `core.whitespace=cr-at-eol`). Lectura de solo consulta en producción: la cotización COT-0024 («andus chile», borrador, total $208.250, `date_mode: libre`, 5 fechas) corresponde a la prueba manual de AndusChile y queda pendiente decidir su eliminación (solo borradores se pueden eliminar; no se tocó).
+- **Problema:** cuando un mismo pasajero necesitaba noches en fechas que no formaban un rango ni una recurrencia (ej. 7-8, 10 y 18-19 de diciembre), había que repetir su nombre en varias líneas.
+- **Solución:** tercera modalidad de fechas por línea, «Fechas libres», junto a «Rango» y «Recurrente». Un calendario de selección múltiple (`MultiDateField.tsx`) permite marcar y desmarcar días sueltos, agregar o quitar bloques (por fecha inicial y final, o con Shift+clic) y navegar entre meses y años sin perder la selección. Máximo 366 noches por línea, como antes.
+- **Datos:** `dates[]` sigue siendo la única fuente de verdad de los cálculos. Se agrega `date_mode` (`rango` | `recurrente` | `libre`) como metadato opcional dentro del JSON de cada línea, solo para reabrir la línea en la modalidad elegida. No requiere migración SQL. Las cotizaciones antiguas, sin `date_mode`, se abren con una modalidad inferida y sus fechas no se modifican.
+- **Fuera de alcance (no comprometido):** alimentación y conversión de cotizaciones a reservas.
+
+### 7.2. Antecedente funcional: no existe conversión de cotizaciones a reservas
+
+Hoy una cotización «aceptada» es solo un estado manual: no genera reservas ni bloquea habitaciones. No es una funcionalidad comprometida. Si algún día se construye, habría que crear una reserva por cada tramo de noches consecutivas de cada línea (y no una sola de la primera a la última fecha), para no bloquear las noches intermedias que no se cotizaron.
+
+### 7.3. Documentación desactualizada: `db/cotizador.sql`
+
+El comentario de la columna `lines` describe `[{occupancy, rooms, nights, rate_override}]`. El contenido real del JSON de cada línea también incluye `dates`, `rate_with_iva`, `passengers` y, desde LB-COT-01, `date_mode`. Pendiente actualizar ese comentario (no se tocó en esta tarea).
+
+### 7.4. Migraciones del repositorio vs. historial de Supabase
+
+- `supabase/migrations/20261127_activar_empresas.sql` y `supabase/migrations/20261127_quotes_notes.sql` están en el repositorio, pero **no aparecen** en el historial de migraciones que lista Supabase (`list_migrations`).
+- En una consulta de solo lectura del 02/12/2026 se observó que la columna `hostal_quotes.notes` existe y que no hay empresas con `is_active = false`. Eso muestra el estado actual de la base, pero **no se sabe cómo ni cuándo se aplicaron** esos cambios (p. ej. si fue ejecutando esos archivos o por otra vía).
+- Pendiente: decidir si se regulariza el historial de migraciones. Mientras tanto, un entorno nuevo debe aplicar ambos archivos a mano.
+
+### 7.5. Pendientes técnicos detectados durante LB-COT-01
+
+- [ ] **El entorno local está conectado a producción.** `.env.local` apunta al mismo proyecto de Supabase que producción (con la `service_role`, que no pasa por RLS). Guardar, duplicar, eliminar o cambiar el estado de una cotización con `npm run dev` modifica datos reales. El correo no sale: no hay `RESEND_API_KEY` y `QUOTES_EMAIL_MODE` no es `live`, por lo que el envío queda simulado. No agregar esas variables en local.
+- [ ] **Falta un entorno aislado de desarrollo y pruebas.** Opciones: proyecto Supabase aparte, rama de Supabase o Supabase local, con `db/cotizador.sql`, `db/cotizador_discount_label.sql` y las migraciones `20261127_*` aplicadas, un usuario de prueba y un `.env` propio. Mientras no exista, las pruebas de guardado deben hacerse con repositorio en memoria (como en `tests/`) o limpiando después el registro de prueba.
+- [ ] **Errores históricos de TypeScript:** `tsc --noEmit` reporta 14 errores (el 02/12/2026; antes se habían contado 19, probablemente sumando líneas de continuación) en archivos ajenos a cotizaciones: scripts, reportes, menús, usuarios, pagos y reservas. Pasan inadvertidos porque `ignoreBuildErrors: true`. Ningún archivo de LB-COT-01 aporta errores.
+- [ ] **Suite de tests:** el diagnóstico antiguo («sin tests») quedó desactualizado; ver sección 3.
 
 ---
 

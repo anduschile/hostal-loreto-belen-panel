@@ -3,6 +3,8 @@
 import {
     addDays,
     normalizePassengers,
+    normalizeDateMode,
+    type DateMode,
     passengersError,
     passengersText,
     calculateQuote,
@@ -45,7 +47,7 @@ export type QuoteRow = {
     check_in: string;
     check_out: string;
     /** `dates`: una fecha ISO por noche. Las cotizaciones antiguas no la tienen (usan el rango check_in/check_out). */
-    lines: { occupancy: Occupancy; rooms: number; nights: number; dates?: string[]; rate_override: number | null; rate_with_iva?: number; passengers?: string[] }[];
+    lines: { occupancy: Occupancy; rooms: number; nights: number; dates?: string[]; rate_override: number | null; rate_with_iva?: number; passengers?: string[]; date_mode?: DateMode }[];
     discount_type: DiscountType;
     discount_value: number;
     discount_label: string | null;
@@ -72,7 +74,7 @@ export type QuoteInput = {
     check_in: string;
     check_out: string;
     /** `dates` opcional: si falta, la línea usa el rango entrada-salida de la cotización. */
-    lines: { occupancy: Occupancy; rooms: number; dates?: string[]; rate_override?: number | null; rate_with_iva?: number | null; passengers?: unknown }[];
+    lines: { occupancy: Occupancy; rooms: number; dates?: string[]; rate_override?: number | null; rate_with_iva?: number | null; passengers?: unknown; date_mode?: unknown }[];
     /** «ninguno» | «empresa» | «manual». Si falta: «empresa» si la empresa tiene descuento; si no, «ninguno». */
     discount_mode?: DiscountMode;
     /** Solo modo manual */
@@ -204,6 +206,7 @@ async function buildQuoteFields(deps: QuoteDeps, input: QuoteInput): Promise<Quo
         const dates = effectiveDates({ dates: l.dates }, input.check_in, input.check_out);
         const passengers = normalizePassengers(l.passengers);
         const withIva = Math.round(Number(l.rate_with_iva));
+        const dateMode = normalizeDateMode(l.date_mode); // metadato opcional: nunca afecta al cálculo
         return {
             occupancy: l.occupancy,
             rooms: Number(l.rooms),
@@ -212,6 +215,7 @@ async function buildQuoteFields(deps: QuoteDeps, input: QuoteInput): Promise<Quo
             rate_override: withIva > 0 ? null : Number(l.rate_override) > 0 ? Number(l.rate_override) : null,
             ...(withIva > 0 ? { rate_with_iva: withIva } : {}),
             ...(passengers.length ? { passengers } : {}),
+            ...(dateMode ? { date_mode: dateMode } : {}),
         };
     }), rates);
     // check_in = fecha mínima; check_out = fecha máxima + 1 día (la tabla exige check_out > check_in)
