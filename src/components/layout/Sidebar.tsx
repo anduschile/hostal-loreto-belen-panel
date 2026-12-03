@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
+import { can, PAGE_PERMISSIONS, type PanelPage } from "@/lib/auth/permissions";
 import {
     LayoutDashboard,
     FileText,
@@ -16,13 +17,16 @@ import {
     UtensilsCrossed,
     BarChart3,
     Settings,
+    SprayCan,
     Menu,
     X,
     LogOut,
 } from "lucide-react";
 import { useState } from "react";
 
-const navItems = [
+// El permiso de cada opción sale de PAGE_PERMISSIONS (la misma matriz que usan las páginas y las API).
+// El menú es solo comodidad: la seguridad real la aplican el servidor y cada página.
+const navItems: { label: string; href: PanelPage; icon: typeof Settings }[] = [
     { label: "Panel", href: "/panel", icon: LayoutDashboard },
     { label: "Calendario", href: "/panel/calendario", icon: CalendarDays },
     { label: "Reservas", href: "/panel/reservas", icon: NotebookTabs },
@@ -33,8 +37,8 @@ const navItems = [
     { label: "Pagos", href: "/panel/pagos", icon: CreditCard },
     { label: "Menús", href: "/panel/menus", icon: UtensilsCrossed },
     { label: "Reportes", href: "/panel/reportes", icon: BarChart3 },
-    // "Usuarios" will be conditionally rendered
-    { label: "Usuarios", href: "/panel/usuarios", icon: Settings, roleRequired: "superadmin" },
+    { label: "Housekeeping", href: "/panel/housekeeping", icon: SprayCan },
+    { label: "Usuarios", href: "/panel/usuarios", icon: Settings },
 ];
 
 export default function Sidebar() {
@@ -97,8 +101,7 @@ export default function Sidebar() {
                 {/* Navigation */}
                 <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto">
                     {navItems.map((item) => {
-                        // Role check
-                        if (item.roleRequired && role !== item.roleRequired) {
+                        if (!can(role, PAGE_PERMISSIONS[item.href])) {
                             return null;
                         }
 

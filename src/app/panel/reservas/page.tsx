@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getReservations, getReservationByCode } from "@/lib/data/reservations";
 import { getRooms } from "@/lib/data/rooms";
 import { getGuests } from "@/lib/data/guests";
@@ -16,6 +17,7 @@ type SearchParams = Promise<{ from?: string | string[]; to?: string | string[]; 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export default async function ReservasPage({ searchParams }: { searchParams: SearchParams }) {
+  await requirePagePermission("/panel/reservas");
   const today = getTodayISO();
 
   // Rango activo: el de la URL (?from=&to=) o, por defecto, hoy..hoy. Se filtra en el servidor.

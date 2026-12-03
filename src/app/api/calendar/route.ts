@@ -1,9 +1,13 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getCalendarData } from "@/lib/data/calendar";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("calendar:read");
+    if ("response" in auth) return auth.response;
+
     try {
         const { searchParams } = new URL(req.url);
         const from = searchParams.get("from");

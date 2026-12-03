@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getMealServiceById, updateMealService, deleteMealService } from "@/lib/data/meal-services";
 import { MealServiceUpdateSchema } from "@/lib/validators/meal-services";
@@ -8,6 +9,9 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("meals:read");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const serviceId = parseInt(id, 10);
@@ -34,6 +38,9 @@ export async function PUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("meals:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const serviceId = parseInt(id, 10);
@@ -56,6 +63,9 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("meals:delete");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const serviceId = parseInt(id, 10);

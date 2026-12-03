@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getGuests, createGuest, updateGuest, deleteGuest } from "@/lib/data/guests";
 import { guestSchema } from "@/lib/validators/guests";
@@ -5,6 +6,9 @@ import { guestSchema } from "@/lib/validators/guests";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("guests:read");
+    if ("response" in auth) return auth.response;
+
     try {
         const { searchParams } = new URL(req.url);
         const search = searchParams.get("q") || undefined;
@@ -17,6 +21,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+    const auth = await requirePermission("guests:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
         const validated = guestSchema.parse(body);
@@ -28,6 +35,9 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+    const auth = await requirePermission("guests:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
         const { id, ...updates } = body;
@@ -41,6 +51,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+    const auth = await requirePermission("guests:delete");
+    if ("response" in auth) return auth.response;
+
     try {
         const { searchParams } = new URL(req.url);
         const id = searchParams.get("id");

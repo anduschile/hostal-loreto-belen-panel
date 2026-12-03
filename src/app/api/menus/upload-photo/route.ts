@@ -1,9 +1,13 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { uploadMenuPhoto } from "@/lib/supabase/storage";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
+    const auth = await requirePermission("menus:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File;

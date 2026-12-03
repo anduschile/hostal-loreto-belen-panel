@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getPricesByMenu, createPrice, updatePrice, deletePrice } from "@/lib/data/menu-prices";
 import { MenuPriceSchema, MenuPriceUpdateSchema } from "@/lib/validators/menus";
@@ -8,6 +9,9 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:read");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const menuId = parseInt(id, 10);
@@ -27,6 +31,9 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const menuId = parseInt(id, 10);
@@ -49,6 +56,9 @@ export async function PUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const body = await req.json();
     const { priceId } = body;
@@ -80,6 +90,9 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:delete");
+    if ("response" in auth) return auth.response;
+
   try {
     const { searchParams } = new URL(req.url);
     const priceId = searchParams.get("priceId");

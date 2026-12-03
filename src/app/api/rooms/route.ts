@@ -1,8 +1,12 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { createRoom, updateRoom } from "@/lib/data/rooms";
 
 // Crear habitación
 export async function POST(req: Request) {
+    const auth = await requirePermission("rooms:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
 
@@ -31,6 +35,9 @@ export async function POST(req: Request) {
 
 // Actualizar datos completos (editar)
 export async function PUT(req: Request) {
+    const auth = await requirePermission("rooms:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
         const { id, ...rest } = body;
@@ -67,6 +74,9 @@ export async function PUT(req: Request) {
 
 // Actualizar solo estado (desde el select de la tarjeta)
 export async function PATCH(req: Request) {
+    const auth = await requirePermission("rooms:status");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
         const { id, status } = body;

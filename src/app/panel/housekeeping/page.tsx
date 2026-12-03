@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 // src/app/panel/housekeeping/page.tsx
 import { getHousekeepingWithRoomsByDate } from "@/lib/data/housekeeping";
 import HkClient from "./HkClient";
@@ -10,6 +11,7 @@ function getTodayISODate(): string {
 }
 
 export default async function HousekeepingPage() {
+  await requirePagePermission("/panel/housekeeping");
   const today = getTodayISODate();
   const items = await getHousekeepingWithRoomsByDate(today);
 

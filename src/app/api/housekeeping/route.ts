@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 // src/app/api/housekeeping/route.ts
 import { NextResponse } from "next/server";
 import {
@@ -6,12 +7,17 @@ import {
 } from "@/lib/data/housekeeping";
 import type { HousekeepingStatus } from "@/types/hostal";
 
+const HK_STATUSES: HousekeepingStatus[] = ["sucia", "en_limpieza", "lista", "mantenimiento"];
+
 function getTodayISODate(): string {
   const now = new Date();
   return now.toISOString().slice(0, 10); // YYYY-MM-DD
 }
 
 export async function GET(request: Request) {
+    const auth = await requirePermission("housekeeping:read");
+    if ("response" in auth) return auth.response;
+
   const { searchParams } = new URL(request.url);
   const date = searchParams.get("date") || getTodayISODate();
 
@@ -29,6 +35,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+    const auth = await requirePermission("housekeeping:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const body = await request.json();
 
@@ -54,6 +63,28 @@ export async function POST(request: Request) {
     if (!status) {
       return NextResponse.json(
         { message: "status es requerido." },
+        { status: 400 }
+      );
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return NextResponse.json(
+        { message: "date debe tener formato YYYY-MM-DD." },
+        { status: 400 }
+      );
+    }
+
+    if (notes !== null && (typeof notes !== "string" || notes.length > 500)) {
+      return NextResponse.json(
+        { message: "notes debe ser texto de hasta 500 caracteres." },
+        { status: 400 }
+      );
+    }
+
+    // Solo estados de limpieza válidos (los que ofrece la pantalla de housekeeping).
+    if (!HK_STATUSES.includes(status)) {
+      return NextResponse.json(
+        { message: "status no es un estado de limpieza válido." },
         { status: 400 }
       );
     }

@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getMenuById, updateMenu, deleteMenu } from "@/lib/data/menus";
 import { MenuUpdateSchema } from "@/lib/validators/menus";
@@ -8,6 +9,9 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:read");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const menuId = parseInt(id, 10);
@@ -34,6 +38,9 @@ export async function PUT(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const menuId = parseInt(id, 10);
@@ -57,6 +64,9 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("menus:delete");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const menuId = parseInt(id, 10);

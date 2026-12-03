@@ -6,8 +6,9 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { can, isPanelRole, type Permission, type PanelRole } from "@/lib/auth/permissions";
 
-export type PanelRole = "superadmin" | "recepcion" | "housekeeping";
+export type { PanelRole };
 
 export type PanelProfile = {
     role: string | null;
@@ -108,6 +109,25 @@ export async function requireRole(roles: PanelRole[]): Promise<AuthOk | AuthFail
     if (!result.ok) return result;
 
     if (!result.role || !(roles as string[]).includes(result.role)) {
+        return {
+            ok: false,
+            response: NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 }),
+        };
+    }
+    return result;
+}
+
+/**
+ * Exige sesión, fila activa y un permiso concreto de la matriz (lib/auth/permissions.ts).
+ * 401 sin sesión; 403 si no hay fila activa, el rol es desconocido o el rol no tiene el permiso.
+ * El rol sale SIEMPRE de hostal_users en el servidor; nunca de la solicitud.
+ * Llamar antes de cualquier consulta sensible, escritura o acción externa.
+ */
+export async function requirePermission(permission: Permission): Promise<AuthOk | AuthFail> {
+    const result = await requireUser();
+    if (!result.ok) return result;
+
+    if (!isPanelRole(result.role) || !can(result.role, permission)) {
         return {
             ok: false,
             response: NextResponse.json({ error: "Permisos insuficientes" }, { status: 403 }),

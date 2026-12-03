@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getDashboardStats } from "@/lib/data/stats";
 import DashboardClient from "./DashboardClient";
 
@@ -8,6 +9,7 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 export default async function DashboardPage(props: {
   searchParams: SearchParams;
 }) {
+  await requirePagePermission("/panel/dashboard");
   const searchParams = await props.searchParams;
 
   // Fecha por defecto: mes actual

@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getDaybook, updateDaybookInvoice } from "@/lib/data/daybook";
 import { z } from "zod";
@@ -13,6 +14,9 @@ const InvoiceUpdateSchema = z.object({
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("daybook:read");
+    if ("response" in auth) return auth.response;
+
     try {
         const { searchParams } = new URL(req.url);
         const date = searchParams.get("date");
@@ -37,6 +41,9 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
+    const auth = await requirePermission("daybook:invoice");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
 

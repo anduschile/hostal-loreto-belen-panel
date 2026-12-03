@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { Metadata } from "next";
 import GuestsLogClient from "./GuestsLogClient";
 
@@ -6,7 +7,8 @@ export const metadata: Metadata = {
     description: "Log histórico de huéspedes y acompañantes",
 };
 
-export default function GuestsLogPage() {
+export default async function GuestsLogPage() {
+  await requirePagePermission("/panel/registro-huespedes");
     return (
         <div className="space-y-6">
             <div>

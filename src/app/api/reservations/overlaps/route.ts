@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { findConflicts } from "@/lib/reservations/overlapGuard";
@@ -22,6 +23,9 @@ const QuerySchema = z
 // Consulta en vivo para el formulario. La validación que bloquea se hace al guardar
 // (POST/PUT /api/reservations y PATCH /api/reservations/[id]/status). Protegida por el middleware.
 export async function GET(req: Request) {
+    const auth = await requirePermission("reservations:read");
+    if ("response" in auth) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const parsed = QuerySchema.safeParse({
         room_id: searchParams.get("room_id"),

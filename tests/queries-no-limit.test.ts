@@ -32,6 +32,10 @@ function builder(table: string) {
 }
 
 before(() => {
+    // La autorización de las rutas se prueba en auth-enforcement.test.ts; aquí solo se prueba la paginación.
+    mock.module(new URL("../src/lib/auth/server.ts", import.meta.url).href, {
+        namedExports: { requirePermission: async () => ({ ok: true, user: { id: "u1" }, role: "recepcion" }) },
+    });
     mock.module(new URL("../src/lib/supabase/server.ts", import.meta.url).href, {
         namedExports: { createClient: () => ({ from: (t: string) => builder(t) }) },
     });
