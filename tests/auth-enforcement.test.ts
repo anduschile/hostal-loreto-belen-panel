@@ -157,6 +157,10 @@ const EXPECT: Record<string, string> = {
     "DELETE quotes/[id]": "quotes:delete",
     "GET quotes/[id]/pdf": "quotes:read",
     "POST quotes/[id]/send": "quotes:send",
+    "GET quotes/summary": "quotes:read",
+    "GET quotes/[id]/tracking": "quotes:read",
+    "GET quotes/[id]/convert": "quotes:read",
+    "POST quotes/[id]/convert": "quotes:convert",
     "GET reports/meal-services": "reports:read",
     "GET reports/meal-services/export": "reports:read",
     "GET reservations": "reservations:read",
@@ -196,7 +200,7 @@ test("inventario: todo handler privado exige el permiso esperado y lo comprueba 
 
 test("rutas públicas y /api/me: sin requirePermission; solo las 3 públicas legítimas están exentas", () => {
     const pub = routeFiles.map(routeName).filter(isPublic).sort();
-    assert.deepEqual(pub, ["public/availability", "public/health", "public/reservation-requests"]);
+    assert.deepEqual(pub, ["public/availability", "public/health", "public/quote-decision", "public/quote-pdf", "public/reservation-requests"]);
     for (const f of routeFiles.filter((f) => isPublic(routeName(f)))) {
         assert.doesNotMatch(read(f), /requirePermission|requireUser|requireRole|lib\/auth\//, f);
     }

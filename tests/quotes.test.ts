@@ -59,6 +59,7 @@ function memoryDeps() {
     const store = new Map<number, QuoteRow>();
     let seq = 0;
     const deps: QuoteDeps = {
+        now: () => new Date("2026-11-20T12:00:00Z"), // reloj fijo: las fixtures usan fechas de diciembre 2026
         repo: {
             getRates: async () => rates,
             getSettings: async () => ({ validity_days: 7, validity_provisional: true, mode: "revision", default_conditions: "Habitaciones con baño privado.\nIncluye desayuno." }),
@@ -237,14 +238,14 @@ test("descuento porcentaje (Acuimag 25%), monto_fijo y nulo en la cotización", 
     assert.equal(n.net, 330000);
 });
 
-test("enviar con otro correo: valida, actualiza el destino y no marca enviada si es simulado", async () => {
+test("enviar con otro correo: valida y, si es simulado, NO cambia destino ni estado (LB-COT-02: el destino solo se guarda tras envío real)", async () => {
     delete process.env.QUOTES_EMAIL_MODE;
     const { deps, store } = memoryDeps();
     const q = await createQuote(deps, input);
     await assert.rejects(() => sendQuote(deps, q.id, { toEmail: "no-es-correo" }), /no es válido/);
     const r = await sendQuote(deps, q.id, { toEmail: "otro@example.com" });
     assert.equal(r.simulated, true);
-    assert.equal(store.get(q.id)!.contact_email, "otro@example.com");
+    assert.equal(store.get(q.id)!.contact_email, q.contact_email);
     assert.equal(store.get(q.id)!.status, "borrador");
 });
 

@@ -12,6 +12,7 @@ function memoryDeps() {
     let seq = 0;
     const sent: any[] = [];
     const deps: QuoteDeps = {
+        now: () => new Date("2026-11-20T12:00:00Z"), // reloj fijo: las fixtures usan fechas de diciembre 2026
         repo: {
             getRates: async () => rates,
             getSettings: async () => ({ validity_days: 7, validity_provisional: true, mode: "revision", default_conditions: "x" }),

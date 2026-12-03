@@ -77,6 +77,13 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
         const src = readFileSync(f, "utf8");
         if (!src.includes(".rpc(")) continue;
         const rel = f.replace(/\\/g, "/").split("/src/")[1];
+        // LB-COT-02: módulos de SERVIDOR del cotizador que llaman RPC propias (solo service_role; migraciones 02-03, no aplicadas).
+        const QUOTE_SERVER_MODULES = ["lib/quotes/acceptanceRuntime.ts", "lib/quotes/conversionRuntime.ts", "lib/quotes/notificationsRuntime.ts"];
+        if (QUOTE_SERVER_MODULES.includes(rel)) {
+            assert.match(src, /from "\.\.\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
         assert.ok(rel.startsWith("app/api/public/"), `.rpc() fuera de la API pública: ${rel}`);
         assert.match(src, /@\/lib\/supabase\/server/, `.rpc() sin cliente de servidor: ${rel}`);
         assert.doesNotMatch(src, /"use client"/);
