@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getPayments } from "@/lib/data/payments";
 import { getReservations } from "@/lib/data/reservations";
 import PagosClient from "./PagosClient";
@@ -9,6 +10,7 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 export default async function PagosPage(props: {
   searchParams: SearchParams;
 }) {
+  await requirePagePermission("/panel/pagos");
   const searchParams = await props.searchParams;
 
   const fromDate = typeof searchParams.from === "string" ? searchParams.from : undefined;

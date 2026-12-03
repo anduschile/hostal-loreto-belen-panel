@@ -1,9 +1,11 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getGuests } from "@/lib/data/guests";
 import HuespedesClient from "./HuespedesClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function HuespedesPage() {
+  await requirePagePermission("/panel/huespedes");
   const guests = await getGuests();
 
   return (

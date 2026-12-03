@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
@@ -5,6 +6,9 @@ export const dynamic = "force-dynamic";
 
 // GET: List companies
 export async function GET() {
+    const auth = await requirePermission("companies:read");
+    if ("response" in auth) return auth.response;
+
     try {
         const { data, error } = await supabaseAdmin
             .from("hostal_companies")
@@ -21,6 +25,9 @@ export async function GET() {
 
 // POST: Create company
 export async function POST(req: Request) {
+    const auth = await requirePermission("companies:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
 

@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import {
     getReservations,
@@ -16,6 +17,9 @@ import { appendNote } from "@/lib/reservations/overlap";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("reservations:read");
+    if ("response" in auth) return auth.response;
+
     try {
         const { searchParams } = new URL(req.url);
         const from = searchParams.get("from") || undefined;
@@ -49,6 +53,9 @@ import { upsertExternalReservationPayments } from "@/lib/data/payments";
 // ... imports remain the same
 
 export async function POST(req: Request) {
+    const auth = await requirePermission("reservations:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
 
@@ -100,6 +107,9 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+    const auth = await requirePermission("reservations:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
 
@@ -147,6 +157,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+    const auth = await requirePermission("reservations:delete");
+    if ("response" in auth) return auth.response;
+
     try {
         const { searchParams } = new URL(req.url);
         const id = Number(searchParams.get("id"));

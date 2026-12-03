@@ -1,5 +1,5 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth/server";
 import { quoteDeps } from "@/lib/quotes/deps";
 import { calcForRow } from "@/lib/quotes/service";
 import { formatQuoteCode } from "@/lib/quotes/calc";
@@ -9,8 +9,9 @@ export const dynamic = "force-dynamic";
 
 // Descarga del PDF de una cotización (no envía nada).
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-    const auth = await requireUser();
+    const auth = await requirePermission("quotes:read");
     if ("response" in auth) return auth.response;
+
     try {
         const quote = await quoteDeps.repo.getQuote(Number((await params).id));
         if (!quote) return NextResponse.json({ ok: false, error: "No encontrada" }, { status: 404 });

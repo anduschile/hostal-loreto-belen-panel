@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getDetailedStats } from "@/lib/data/stats";
 import ReportsClient from "./ReportsClient";
 
@@ -8,6 +9,7 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 export default async function ReportsPage(props: {
     searchParams: SearchParams;
 }) {
+  await requirePagePermission("/panel/reportes");
     const searchParams = await props.searchParams;
 
     const now = new Date();

@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { reservationStatusSchema } from "@/lib/validators/reservation-status";
@@ -11,6 +12,9 @@ export async function PATCH(
     req: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("reservations:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const { id } = await params;
         const body = await req.json();

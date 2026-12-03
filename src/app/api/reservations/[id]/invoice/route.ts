@@ -1,4 +1,4 @@
-
+import { requirePermission } from "@/lib/auth/server";
 import { NextRequest, NextResponse } from "next/server";
 import { updateDaybookInvoice } from "@/lib/data/daybook";
 import { z } from "zod";
@@ -16,6 +16,9 @@ export async function PATCH(
     req: NextRequest,
     props: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("daybook:invoice");
+    if ("response" in auth) return auth.response;
+
     try {
         const params = await props.params;
         const id = Number(params.id);

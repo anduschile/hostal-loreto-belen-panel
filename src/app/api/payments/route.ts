@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import {
   getPayments,
@@ -10,6 +11,9 @@ import { PaymentSchema, PaymentUpdateSchema } from "@/lib/validators/payments";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("payments:read");
+    if ("response" in auth) return auth.response;
+
   try {
     const { searchParams } = new URL(req.url);
     const fromDate = searchParams.get("from") || undefined;
@@ -31,6 +35,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+    const auth = await requirePermission("payments:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const body = await req.json();
 
@@ -66,6 +73,9 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+    const auth = await requirePermission("payments:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const body = await req.json();
 
@@ -103,6 +113,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+    const auth = await requirePermission("payments:delete");
+    if ("response" in auth) return auth.response;
+
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");

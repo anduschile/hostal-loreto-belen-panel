@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getMealReportData, getMealReportSummary } from "@/lib/data/meal-report";
 import ExcelJS from "exceljs";
@@ -27,6 +28,9 @@ function applyBorderStyle(cell: ExcelJS.Cell) {
 }
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("reports:read");
+    if ("response" in auth) return auth.response;
+
   try {
     const { searchParams } = new URL(req.url);
     const fromDate = searchParams.get("from");

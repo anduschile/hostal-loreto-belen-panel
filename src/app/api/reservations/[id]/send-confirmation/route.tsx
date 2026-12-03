@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextRequest, NextResponse } from "next/server";
 import React from "react";
 import { renderToStream } from "@react-pdf/renderer";
@@ -9,6 +10,9 @@ export async function POST(
     req: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("reservations:send");
+    if ("response" in auth) return auth.response;
+
     try {
         const { id } = await params;
 

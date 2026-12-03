@@ -1,0 +1,109 @@
+// src/lib/auth/permissions.ts
+// SEG-03 / H-03 — Matriz de permisos por rol (módulo PURO: sin red, sin cookies, sin Supabase).
+//
+// ESTADO: VIGENTE. Es la ÚNICA fuente de verdad de permisos: la usan todas las rutas /api privadas
+// (requirePermission), las páginas del panel (requirePagePermission) y el menú lateral (can()).
+// Políticas previas preservadas: usuarios, tarifas y ajustes de cotización => solo superadmin.
+// Recepción conserva todo lo operativo que ya tenía; housekeeping queda en mínimo privilegio.
+//
+// Principios: denegar por defecto (rol desconocido, nulo o permiso inexistente => false);
+// el rol NUNCA viene del navegador: se lee en el servidor (hostal_users) en lib/auth/server.ts.
+
+export const PANEL_ROLES = ["superadmin", "recepcion", "housekeeping"] as const;
+export type PanelRole = (typeof PANEL_ROLES)[number];
+
+export function isPanelRole(value: unknown): value is PanelRole {
+    return typeof value === "string" && (PANEL_ROLES as readonly string[]).includes(value);
+}
+
+const ALL: readonly PanelRole[] = ["superadmin", "recepcion", "housekeeping"];
+const FRONT: readonly PanelRole[] = ["superadmin", "recepcion"]; // atención de huéspedes
+const ADMIN: readonly PanelRole[] = ["superadmin"];
+const FLOOR: readonly PanelRole[] = ["superadmin", "recepcion", "housekeeping"]; // solo tareas de limpieza
+
+/** Permiso => roles autorizados (propuesta). */
+export const PERMISSIONS = {
+    // Lectura
+    "dashboard:read": FRONT,
+    "calendar:read": FRONT,
+    "reservations:read": FRONT,
+    "daybook:read": FRONT,
+    "guests:read": FRONT,
+    "companies:read": FRONT,
+    "payments:read": FRONT,
+    "quotes:read": FRONT,
+    "menus:read": FRONT,
+    "meals:read": FRONT,
+    "reports:read": FRONT,
+    "rooms:read": FRONT, // las habitaciones incluyen tarifa, capacidad y disponibilidad comercial
+    "housekeeping:read": FLOOR,
+    // Creación / modificación
+    "reservations:write": FRONT,
+    "reservations:send": FRONT, // voucher / confirmación por correo
+    "daybook:invoice": FRONT,
+    "guests:write": FRONT,
+    "companies:write": FRONT,
+    "payments:write": FRONT,
+    "quotes:write": FRONT,
+    "quotes:send": FRONT,
+    "menus:write": FRONT,
+    "meals:write": FRONT,
+    "rooms:status": FRONT, // estado de la habitación (disponible/ocupada/mantenimiento/fuera de servicio) = disponibilidad comercial
+    "rooms:write": FRONT, // alta/edición completa (código, capacidad, tarifa)
+    "housekeeping:write": FLOOR,
+    // Eliminación
+    "reservations:delete": FRONT,
+    "guests:delete": FRONT,
+    "payments:delete": FRONT,
+    "quotes:delete": FRONT,
+    "menus:delete": FRONT,
+    "meals:delete": FRONT,
+    // Administrativos
+    "users:admin": ADMIN,
+    "quotes:settings": ADMIN,
+    "audit:read": ADMIN,
+    // Sesión propia
+    "session:me": ALL,
+} as const satisfies Record<string, readonly PanelRole[]>;
+
+export type Permission = keyof typeof PERMISSIONS;
+
+/** true solo si el rol es válido y el permiso existe y lo incluye. Todo lo demás se deniega. */
+export function can(role: unknown, permission: string): boolean {
+    if (!isPanelRole(role)) return false;
+    if (!Object.prototype.hasOwnProperty.call(PERMISSIONS, permission)) return false;
+    return (PERMISSIONS[permission as Permission] as readonly PanelRole[]).includes(role);
+}
+
+// ---------- Páginas del panel y navegación ----------
+
+/** Página => permiso. Lo usan requirePagePermission (servidor) y el menú lateral. */
+export const PAGE_PERMISSIONS = {
+    "/panel": "dashboard:read",
+    "/panel/dashboard": "dashboard:read",
+    "/panel/calendario": "calendar:read",
+    "/panel/reservas": "reservations:read",
+    "/panel/libro-dia": "daybook:read",
+    "/panel/huespedes": "guests:read",
+    "/panel/registro-huespedes": "guests:read",
+    "/panel/empresas": "companies:read",
+    "/panel/cotizaciones": "quotes:read",
+    "/panel/cotizaciones/tarifas": "quotes:settings",
+    "/panel/pagos": "payments:read",
+    "/panel/menus": "menus:read",
+    "/panel/menus/programar": "menus:write",
+    "/panel/reportes": "reports:read",
+    "/panel/habitaciones": "rooms:read",
+    "/panel/housekeeping": "housekeeping:read",
+    "/panel/usuarios": "users:admin",
+    "/panel/auditoria": "audit:read",
+} as const satisfies Record<string, Permission>;
+
+export type PanelPage = keyof typeof PAGE_PERMISSIONS;
+
+/** Página de inicio de cada rol: siempre una página que ese rol puede ver (evita bucles de redirección). */
+export const ROLE_HOME: Record<PanelRole, PanelPage> = {
+    superadmin: "/panel",
+    recepcion: "/panel",
+    housekeeping: "/panel/housekeeping",
+};

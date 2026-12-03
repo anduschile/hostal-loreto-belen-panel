@@ -1,5 +1,5 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth/server";
 import { supabaseQuoteRepo } from "@/lib/quotes/repository";
 import { deleteQuoteDraft, updateQuoteDraft } from "@/lib/quotes/service";
 import { quoteDeps } from "@/lib/quotes/deps";
@@ -9,8 +9,9 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: Request, { params }: Params) {
-    const auth = await requireUser();
+    const auth = await requirePermission("quotes:read");
     if ("response" in auth) return auth.response;
+
     try {
         const quote = await supabaseQuoteRepo.getQuote(Number((await params).id));
         if (!quote) return NextResponse.json({ ok: false, error: "No encontrada" }, { status: 404 });
@@ -22,8 +23,9 @@ export async function GET(_req: Request, { params }: Params) {
 
 // Edición completa: solo borradores. Los totales se recalculan en el servidor.
 export async function PUT(req: Request, { params }: Params) {
-    const auth = await requireUser();
+    const auth = await requirePermission("quotes:write");
     if ("response" in auth) return auth.response;
+
     try {
         const q = await updateQuoteDraft(quoteDeps, Number((await params).id), await req.json());
         return NextResponse.json({ ok: true, data: q });
@@ -34,8 +36,9 @@ export async function PUT(req: Request, { params }: Params) {
 
 // Cambio de estado manual (aceptada / rechazada / vencida...)
 export async function PATCH(req: Request, { params }: Params) {
-    const auth = await requireUser();
+    const auth = await requirePermission("quotes:write");
     if ("response" in auth) return auth.response;
+
     try {
         const { status } = await req.json();
         if (!QUOTE_STATUSES.includes(status)) throw new Error("Estado no válido.");
@@ -48,8 +51,9 @@ export async function PATCH(req: Request, { params }: Params) {
 
 // Solo borradores.
 export async function DELETE(_req: Request, { params }: Params) {
-    const auth = await requireUser();
+    const auth = await requirePermission("quotes:delete");
     if ("response" in auth) return auth.response;
+
     try {
         await deleteQuoteDraft(quoteDeps, Number((await params).id));
         return NextResponse.json({ ok: true });

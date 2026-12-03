@@ -1,4 +1,4 @@
-
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
@@ -9,6 +9,9 @@ export async function PATCH(
     req: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("companies:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const body = await req.json();
         const { id } = await params;
@@ -36,6 +39,9 @@ export async function DELETE(
     req: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("companies:write");
+    if ("response" in auth) return auth.response;
+
     try {
         const { id } = await params;
 

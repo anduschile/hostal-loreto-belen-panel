@@ -1,4 +1,4 @@
-
+import { requirePermission } from "@/lib/auth/server";
 import { NextRequest } from "next/server";
 import { renderToStream } from "@react-pdf/renderer";
 import { ReservationVoucher } from "@/lib/pdf/ReservationVoucher";
@@ -10,6 +10,9 @@ export async function GET(
     _req: NextRequest,
     props: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("reservations:read");
+    if ("response" in auth) return auth.response;
+
     try {
         // 1. Await params (Next.js 15/16 requirement)
         const params = await props.params;

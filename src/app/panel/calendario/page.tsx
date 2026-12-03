@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getCalendarData } from "@/lib/data/calendar";
 import CalendarWrapper from "./CalendarWrapper";
 import { startOfWeek, endOfWeek, format } from "date-fns";
@@ -16,6 +17,7 @@ import { getGuests } from "@/lib/data/guests";
 export default async function CalendarPage(props: {
   searchParams: SearchParams;
 }) {
+  await requirePagePermission("/panel/calendario");
   const today = new Date();
   const start = startOfWeek(today, { weekStartsOn: 1 });
   const end = endOfWeek(today, { weekStartsOn: 1 });

@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getMealServices, createMealService } from "@/lib/data/meal-services";
 import { MealServiceSchema } from "@/lib/validators/meal-services";
@@ -5,6 +6,9 @@ import { MealServiceSchema } from "@/lib/validators/meal-services";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
+    const auth = await requirePermission("meals:read");
+    if ("response" in auth) return auth.response;
+
   try {
     const { searchParams } = new URL(req.url);
     const fromDate = searchParams.get("from") || undefined;
@@ -23,6 +27,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+    const auth = await requirePermission("meals:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const body = await req.json();
     const parsed = MealServiceSchema.parse(body);

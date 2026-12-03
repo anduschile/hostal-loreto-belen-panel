@@ -1,3 +1,4 @@
+import { requirePagePermission } from "@/lib/auth/page";
 import { getDaybook } from "@/lib/data/daybook";
 import DaybookClient from "./DaybookClient";
 
@@ -12,6 +13,7 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 export default async function DaybookPage(props: {
     searchParams: SearchParams;
 }) {
+  await requirePagePermission("/panel/libro-dia");
     const searchParams = await props.searchParams;
 
     // Default date: Today in Chile (UTC-4/-3)

@@ -1,4 +1,4 @@
-
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getReservationById } from "@/lib/data/reservations";
 import { formatPublicReservationCode } from "@/lib/reservations/formatPublicReservationCode";
@@ -13,6 +13,9 @@ type RouteParams = {
 };
 
 export async function POST(request: Request, props: RouteParams) {
+    const auth = await requirePermission("reservations:send");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await props.params;
 

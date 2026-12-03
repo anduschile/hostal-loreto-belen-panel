@@ -1,3 +1,4 @@
+import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createBatchMealConsumption } from "@/lib/data/meal-consumption";
@@ -49,6 +50,9 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+    const auth = await requirePermission("meals:write");
+    if ("response" in auth) return auth.response;
+
   try {
     const { id } = await params;
     const serviceId = parseInt(id, 10);
