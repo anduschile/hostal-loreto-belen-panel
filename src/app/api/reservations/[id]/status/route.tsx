@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { reservationStatusSchema } from "@/lib/validators/reservation-status";
 import { revalidatePath } from "next/cache";
 import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlapGuard";
+import { withOverlapAuth, writeWithOverlapAuth } from "@/lib/reservations/overlapAuth";
 import { appendNote } from "@/lib/reservations/overlap";
 import { buildStatusUpdatePayload, notifyConfirmation, planStatusChange } from "@/lib/reservations/statusChange";
 import { sendConfirmationEmail } from "@/lib/public-api/emails";
@@ -65,12 +66,9 @@ export async function PATCH(
 
         // 2. Database Update
         const supabase = createClient();
-        const { data, error } = await supabase
-            .from("hostal_reservations")
-            .update(updatePayload)
-            .eq("id", reservationId)
-            .select()
-            .single();
+        const { data, error } = await writeWithOverlapAuth(guard.authorization, (extra) =>
+            supabase.from("hostal_reservations").update(withOverlapAuth(updatePayload, extra)).eq("id", reservationId).select().single()
+        );
 
         if (error) {
             console.error("Error actualizando estado:", error);

@@ -84,7 +84,7 @@ export async function POST(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
-        const created = await createReservation(parsed);
+        const created = await createReservation(parsed, guard.authorization);
 
         // --- TRIGGER PAGOS EXTERNOS ---
         if (parsed.fulfillment_type === 'EXTERNAL') {
@@ -134,7 +134,7 @@ export async function PUT(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
-        const updated = await updateReservation(parsed.id, parsed);
+        const updated = await updateReservation(parsed.id, parsed, guard.authorization);
 
         // --- TRIGGER PAGOS EXTERNOS (Actualización) ---
         if (parsed.fulfillment_type === 'EXTERNAL') {

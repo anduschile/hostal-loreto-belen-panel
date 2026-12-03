@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { sendQuote } from "@/lib/quotes/service";
-import { quoteDeps } from "@/lib/quotes/deps";
+import { sendDeps } from "@/lib/quotes/acceptanceRuntime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     try {
         const body = await req.json().catch(() => ({}));
-        const r = await sendQuote(quoteDeps, Number((await params).id), {
+        const r = await sendQuote(sendDeps(), Number((await params).id), {
             toEmail: typeof body?.email === "string" ? body.email : undefined,
         });
         return NextResponse.json({ ok: true, simulated: r.simulated, data: r.quote });

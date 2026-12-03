@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { quoteDeps } from "@/lib/quotes/deps";
-import { calcForRow } from "@/lib/quotes/service";
+import { calcForRow, frozenAmounts } from "@/lib/quotes/service";
 import { formatQuoteCode } from "@/lib/quotes/calc";
 
 export const runtime = "nodejs";
@@ -15,7 +15,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     try {
         const quote = await quoteDeps.repo.getQuote(Number((await params).id));
         if (!quote) return NextResponse.json({ ok: false, error: "No encontrada" }, { status: 404 });
-        const calc = calcForRow(quote, await quoteDeps.repo.getRates());
+        // Mismas cifras que la página pública (importes congelados); solo cotizaciones históricas sin tarifas congeladas caen a las vigentes.
+        const calc = frozenAmounts(quote) ?? calcForRow(quote, await quoteDeps.repo.getRates());
         const pdf = await quoteDeps.renderPdf(quote, calc);
         return new NextResponse(new Uint8Array(pdf), {
             headers: {

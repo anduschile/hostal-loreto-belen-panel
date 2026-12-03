@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { supabaseQuoteRepo } from "@/lib/quotes/repository";
-import { deleteQuoteDraft, updateQuoteDraft } from "@/lib/quotes/service";
+import { changeQuoteStatusManually, deleteQuoteDraft, updateQuoteDraft } from "@/lib/quotes/service";
 import { quoteDeps } from "@/lib/quotes/deps";
 import { QUOTE_STATUSES } from "@/lib/quotes/calc";
 
@@ -34,7 +34,8 @@ export async function PUT(req: Request, { params }: Params) {
     }
 }
 
-// Cambio de estado manual (aceptada / rechazada / vencida...)
+// Cambio de estado manual de RECEPCIÓN. Pasa por la máquina de estados (LB-COT-02): solo desde «enviada» y con vigencia
+// hacia aceptada / rechazada / vencida; no reabre estados terminales ni acepta borradores. No genera reservas.
 export async function PATCH(req: Request, { params }: Params) {
     const auth = await requirePermission("quotes:write");
     if ("response" in auth) return auth.response;
@@ -42,7 +43,7 @@ export async function PATCH(req: Request, { params }: Params) {
     try {
         const { status } = await req.json();
         if (!QUOTE_STATUSES.includes(status)) throw new Error("Estado no válido.");
-        const q = await supabaseQuoteRepo.updateQuote(Number((await params).id), { status });
+        const q = await changeQuoteStatusManually(quoteDeps, Number((await params).id), status);
         return NextResponse.json({ ok: true, data: q });
     } catch (e: any) {
         return NextResponse.json({ ok: false, error: e.message }, { status: 400 });
