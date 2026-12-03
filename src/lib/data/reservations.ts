@@ -1,3 +1,4 @@
+import { withOverlapAuth, writeWithOverlapAuth, type OverlapAuthorization } from "@/lib/reservations/overlapAuth";
 import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetchAll";
 import { checkoutIsStrict } from "@/lib/reservations/range";
@@ -287,7 +288,7 @@ export async function getReservationById(id: number) {
 
 // ---------- MUTACIONES ----------
 
-export async function createReservation(payload: any) {
+export async function createReservation(payload: any, overlapAuth?: OverlapAuthorization | null) {
   const supabase = createClient();
   let dbPayload = mapToDb(payload);
 
@@ -296,11 +297,9 @@ export async function createReservation(payload: any) {
     dbPayload.code = generateCode();
   }
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .insert(dbPayload)
-    .select()
-    .single();
+  const { data, error } = await writeWithOverlapAuth(overlapAuth, (extra) =>
+    supabase.from(TABLE_NAME).insert(withOverlapAuth(dbPayload, extra)).select().single()
+  );
 
   if (error) {
     console.error("Error createReservation:", error);
@@ -310,16 +309,13 @@ export async function createReservation(payload: any) {
   return data;
 }
 
-export async function updateReservation(id: number, payload: any) {
+export async function updateReservation(id: number, payload: any, overlapAuth?: OverlapAuthorization | null) {
   const supabase = createClient();
   const dbPayload = mapToDb(payload);
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .update(dbPayload)
-    .eq("id", id)
-    .select()
-    .single();
+  const { data, error } = await writeWithOverlapAuth(overlapAuth, (extra) =>
+    supabase.from(TABLE_NAME).update(withOverlapAuth(dbPayload, extra)).eq("id", id).select().single()
+  );
 
   if (error) {
     console.error("Error updateReservation:", error);

@@ -46,6 +46,7 @@ export const PERMISSIONS = {
     "payments:write": FRONT,
     "quotes:write": FRONT,
     "quotes:send": FRONT,
+    "quotes:convert": FRONT, // LB-COT-02: conversión supervisada de una cotización aceptada en reservas
     "menus:write": FRONT,
     "meals:write": FRONT,
     "rooms:status": FRONT, // estado de la habitación (disponible/ocupada/mantenimiento/fuera de servicio) = disponibilidad comercial
@@ -89,6 +90,8 @@ export const PAGE_PERMISSIONS = {
     "/panel/empresas": "companies:read",
     "/panel/cotizaciones": "quotes:read",
     "/panel/cotizaciones/tarifas": "quotes:settings",
+    "/panel/cotizaciones/diseno": "quotes:read", // LB-COT-02: diseño del seguimiento comercial con datos ficticios
+    "/panel/cotizaciones/diseno/asignacion": "quotes:read", // LB-COT-02: asignación supervisada con datos ficticios
     "/panel/pagos": "payments:read",
     "/panel/menus": "menus:read",
     "/panel/menus/programar": "menus:write",

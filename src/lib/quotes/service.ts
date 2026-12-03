@@ -28,6 +28,7 @@ import {
     type QuoteStatus,
     type RateTable,
 } from "./calc";
+import { effectiveStatus, historyEventType, todayInChile, transitionCommercial, validateManualStatusChange, type CommercialEvent, type QuoteEvent } from "./stateMachine";
 
 export type QuoteSettings = {
     validity_days: number;
@@ -63,6 +64,12 @@ export type QuoteRow = {
     status: QuoteStatus;
     sent_at: string | null;
     created_at?: string;
+    // LB-COT-02 (migración 02, aún NO aplicada): opcionales hasta que existan las columnas en la base.
+    conversion_status?: "sin_reservas" | "pendiente_asignacion" | "conflicto_disponibilidad" | "reservas_generadas";
+    first_sent_at?: string | null;
+    responded_at?: string | null;
+    accepted_via?: "cliente" | "recepcion" | null;
+    rejection_reason?: string | null;
 };
 
 export type QuoteInput = {
@@ -92,9 +99,20 @@ export interface QuoteRepo {
     getCompanyDiscount(companyId: number): Promise<{ discount_type: DiscountType; discount_value: number } | null>;
     insertQuote(row: Omit<QuoteRow, "id" | "number" | "created_at">): Promise<QuoteRow>;
     getQuote(id: number): Promise<QuoteRow | null>;
-    updateQuote(id: number, patch: Partial<QuoteRow>): Promise<QuoteRow>;
+    /**
+     * `expectStatus`: compare-and-set. Si se indica y la fila ya no tiene ese estado, NO escribe y devuelve null
+     * (otra operación —enviar, aceptar, editar— ganó la carrera). Sin `expectStatus` actualiza sin condición (uso heredado).
+     */
+    updateQuote(id: number, patch: Partial<QuoteRow>, opts?: { expectStatus?: QuoteStatus }): Promise<QuoteRow | null>;
     deleteQuote(id: number): Promise<void>;
+    /**
+     * Historial de eventos (envíos, decisiones). OPCIONAL: la tabla hostal_quote_events aún no existe en la base
+     * (ver docs/LB-COT-02_migraciones_propuestas.sql); mientras no se aplique, el repositorio real no lo implementa.
+     */
+    recordEvent?(quoteId: number, event: QuoteEvent): Promise<void>;
 }
+
+export type ReviewLink = { url: string; tokenId?: number };
 
 export type SendEmailParams = {
     toEmail: string;
@@ -107,7 +125,15 @@ export type SendEmailParams = {
     stay?: string;
     /** Pasajeros por línea de habitaciones (mismo orden que lineSummaries); «» si no hay. Texto libre: el correo lo escapa. */
     linePassengers?: string[];
+    /** Enlace para revisar y responder la cotización (botón del correo). Si falta, el correo sale solo con el PDF. */
+    reviewUrl?: string;
 };
+
+/**
+ * Resultado del envío. `simulated`: el correo NO salió. `simulated:false` significa que el PROVEEDOR ACEPTÓ el mensaje
+ * (Resend lo recibió y devolvió un id); NO garantiza que llegue a la bandeja del destinatario.
+ */
+export type SendEmailResult = { simulated: boolean; providerMessageId?: string | null };
 
 const moneyCl = (n: number) => "$" + n.toLocaleString("es-CL");
 
@@ -121,7 +147,18 @@ export function describeLines(quote: QuoteRow, calc: QuoteCalcResult): string[] 
 export interface QuoteDeps {
     repo: QuoteRepo;
     renderPdf(quote: QuoteRow, calc: QuoteCalcResult): Promise<Buffer>;
-    sendEmail(p: SendEmailParams): Promise<{ simulated: boolean }>;
+    sendEmail(p: SendEmailParams): Promise<SendEmailResult>;
+    /** Reloj inyectable (pruebas). Por omisión, la hora actual. */
+    now?: () => Date;
+    /** Emite el enlace público de revisión para el correo. Opcional; aún NO está conectado a ninguna base. */
+    /**
+     * Emite el enlace de revisión/respuesta de ESTE envío (token nuevo; solo se guarda su hash). `ctx.validUntil` es la vigencia que
+     * tendrá la cotización tras el envío (en el primer envío se renueva), para ligar el enlace a esa versión exacta.
+     * Devuelve la URL (y opcionalmente el id del token para el ciclo de vida) o null si el flujo de aceptación no está activo.
+     */
+    reviewLink?: (quote: QuoteRow, ctx: { validUntil: string | null; recipient: string }) => Promise<ReviewLink | string | null>;
+    /** Resultado del envío para el enlace emitido: enviado (reemplaza los anteriores) o no enviado (se revoca el nuevo). */
+    onLinkResult?: (r: { quoteId: number; tokenId?: number; sent: boolean }) => Promise<void>;
 }
 
 export function validateQuoteInput(input: QuoteInput): string | null {
@@ -150,6 +187,30 @@ export function calcForRow(row: QuoteRow, rates: RateTable): QuoteCalcResult {
         discount_type: row.discount_type,
         discount_value: row.discount_value,
     });
+}
+
+const FROZEN_RATES: RateTable = { single: 0, doble: 0, triple: 0, cuadruple: 0 };
+
+/**
+ * ÚNICA fuente de importes de una cotización ya creada (página pública, PDF, correo, conversión). Usa solo lo congelado en
+ * la fila (cada línea guarda su tarifa): jamás tarifas vigentes. Devuelve null si la fila no permite reconstruir importes
+ * coherentes (cotización histórica sin tarifas congeladas o con totales distintos a los guardados): en ese caso nada se
+ * muestra ni se acepta electrónicamente con cifras que podrían diferir entre canales.
+ */
+export function frozenAmounts(row: QuoteRow): QuoteCalcResult | null {
+    const c = calcForRow(row, FROZEN_RATES);
+    if (c.has_missing_rates) return null;
+    if (c.gross !== row.gross || c.discount !== row.discount || c.net !== row.net || c.iva !== row.iva || c.total !== row.total) return null;
+    return c;
+}
+
+/** Invariantes aritméticos que deben cumplirse siempre (líneas = subtotal; subtotal − descuento = neto; neto + IVA = total). */
+export function amountsInvariantErrors(c: { lines: { subtotal: number }[]; gross: number; discount: number; net: number; iva: number; total: number }): string[] {
+    const e: string[] = [];
+    if (c.lines.reduce((s, l) => s + l.subtotal, 0) !== c.gross) e.push("la suma de líneas no coincide con el subtotal");
+    if (c.gross - c.discount !== c.net) e.push("subtotal − descuento no coincide con el neto");
+    if (c.net + c.iva !== c.total) e.push("neto + IVA no coincide con el total");
+    return e;
 }
 
 type ResolvedDiscount = { discount_type: DiscountType; discount_value: number; discount_label: string | null };
@@ -232,7 +293,7 @@ async function buildQuoteFields(deps: QuoteDeps, input: QuoteInput): Promise<Quo
     const lines = rawLines.map((l, i) => ({ ...l, rate_override: calc.lines[i].rate })); // tarifa congelada
 
     const validity_days = input.validity_days && input.validity_days > 0 ? input.validity_days : settings.validity_days;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInChile((deps.now ?? (() => new Date()))());
 
     return {
         company_id: input.company_id ?? null,
@@ -270,7 +331,9 @@ export async function updateQuoteDraft(deps: QuoteDeps, id: number, input: Quote
     if (!current) throw new Error("Cotización no encontrada");
     if (current.status !== "borrador") throw new Error("Solo se pueden editar cotizaciones en borrador. Usa «Duplicar como nueva».");
     const fields = await buildQuoteFields(deps, input);
-    return deps.repo.updateQuote(id, fields);
+    const updated = await deps.repo.updateQuote(id, fields, { expectStatus: "borrador" });
+    if (!updated) throw new Error("La cotización cambió de estado mientras se editaba (¿se envió?). Recarga la página.");
+    return updated;
 }
 
 /** Elimina una cotización. Solo en borrador. */
@@ -285,23 +348,51 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Genera el PDF y envía el correo. `toEmail` permite cambiar el destino antes de enviar.
- * Solo marca «enviada» si el correo salió de verdad (no simulado ni con error).
+ *
+ * Contrato del estado (la máquina de estados vive en stateMachine.ts; aquí no se duplica):
+ *  - Simulado o con error del proveedor: NO se escribe nada (ni estado, ni fecha de envío, ni vigencia).
+ *  - Primer envío real (borrador): pasa a «enviada», registra sent_at y RENUEVA la vigencia desde la fecha de envío
+ *    (antes la vigencia corría desde que se creó el borrador y podía llegar vencida al cliente).
+ *  - Reenvío real de una «enviada» vigente: conserva estado y vigencia; solo actualiza sent_at.
+ *  - Reenvío de una «aceptada»: copia informativa; conserva el estado.
+ *  - «rechazada», «vencida» o una enviada cuya vigencia ya pasó: no se envía (se duplica como nueva).
+ *  - «Enviada» = el proveedor aceptó el mensaje, no que haya sido entregado.
  */
 export async function sendQuote(deps: QuoteDeps, id: number, opts: { toEmail?: string } = {}) {
+    const now = deps.now ?? (() => new Date());
     let quote = await deps.repo.getQuote(id);
     if (!quote) throw new Error("Cotización no encontrada");
+
+    // Elegibilidad ANTES de tocar nada (ni siquiera el correo de contacto).
+    if (quote.status === "rechazada") throw new Error("La cotización fue rechazada. Duplícala como nueva para volver a enviarla.");
+    if (effectiveStatus(quote, now()) === "vencida") throw new Error("La cotización venció. Duplícala como nueva para enviarla con vigencia renovada.");
+    // Un borrador cuya vigencia ya pasó no se bloquea: el primer envío renueva la vigencia desde hoy.
+    const commercialEvent: CommercialEvent | null =
+        quote.status === "borrador" ? { type: "enviar" } : quote.status === "enviada" ? { type: "reenviar" } : null; // aceptada: copia informativa
+    if (commercialEvent) {
+        const t = transitionCommercial(quote, commercialEvent, now());
+        if (!t.ok) throw new Error(t.reason);
+    }
 
     const target = (opts.toEmail ?? quote.contact_email ?? "").trim();
     if (!target) throw new Error("La cotización no tiene correo de contacto.");
     if (!EMAIL_RE.test(target)) throw new Error("El correo de destino no es válido.");
-    if (target !== quote.contact_email) quote = await deps.repo.updateQuote(id, { contact_email: target });
 
     const rates = await deps.repo.getRates();
-    const calc = calcForRow(quote, rates);
+    const calc = frozenAmounts(quote) ?? calcForRow(quote, rates); // mismas cifras que la página pública
     const code = formatQuoteCode(quote.number);
     const pdfBuffer = await deps.renderPdf(quote, calc);
+    const first = quote.status === "borrador";
+    const validUntilAfter = first ? addDays(todayInChile(now()), quote.validity_days) : quote.valid_until;
+    // Aceptada: copia informativa SIN enlace (no se emite ningún medio para decidir de nuevo).
+    const rawLink = first || quote.status === "enviada" ? await deps.reviewLink?.(quote, { validUntil: validUntilAfter, recipient: target }) : null;
+    const link: ReviewLink | null = typeof rawLink === "string" ? { url: rawLink } : rawLink ?? null;
+    const reviewUrl = link?.url;
+    const linkDone = async (sent: boolean) => { if (link) await deps.onLinkResult?.({ quoteId: id, tokenId: link.tokenId, sent }); };
 
-    const result = await deps.sendEmail({
+    let result: SendEmailResult;
+    try {
+      result = await deps.sendEmail({
         toEmail: target,
         contactName: quote.contact_name,
         code,
@@ -309,15 +400,48 @@ export async function sendQuote(deps: QuoteDeps, id: number, opts: { toEmail?: s
         lineSummaries: describeLines(quote, calc),
         linePassengers: quote.lines.map((l) => passengersText(l.passengers)),
         stay: stayText(quote.lines, quote.check_in, quote.check_out).text,
-    });
+        ...(reviewUrl ? { reviewUrl } : {}),
+      });
+    } catch (e) { await linkDone(false); throw e; }
 
-    // Modo simulado: el correo NO salió, así que la cotización NO pasa a «enviada».
-    if (result.simulated) return { quote, simulated: true, pdfBytes: pdfBuffer.length };
+    // Modo simulado: el correo NO salió, así que la cotización NO cambia (y el enlace emitido se revoca).
+    if (result.simulated) { await linkDone(false); return { quote, simulated: true, pdfBytes: pdfBuffer.length, providerMessageId: null as string | null, recipient: target }; }
 
-    // Un reenvío no cambia el estado de una cotización ya aceptada/rechazada/vencida; solo registra la fecha.
-    const updated = await deps.repo.updateQuote(id, {
-        ...(quote.status === "borrador" ? { status: "enviada" as const } : {}),
-        sent_at: new Date().toISOString(),
+    const sentAt = now().toISOString();
+    // El destinatario solo se persiste tras un envío real. Compare-and-set sobre el estado leído: si otra operación
+    // (aceptar, rechazar, vencer) cambió la cotización mientras se enviaba, no se pisa su resultado.
+    const patch: Partial<QuoteRow> = {
+        ...(first ? { status: "enviada" as const, valid_until: validUntilAfter } : {}),
+        ...(target !== quote.contact_email ? { contact_email: target } : {}),
+        sent_at: sentAt,
+    };
+    const updated = await deps.repo.updateQuote(id, patch, { expectStatus: quote.status });
+    if (!updated) throw new Error("El correo salió, pero la cotización cambió de estado mientras se enviaba. Revisa su estado actual antes de reenviar.");
+    await linkDone(true);
+    // Historial (si el repositorio lo soporta): destinatario, momento e id del proveedor para seguimiento de entrega.
+    await deps.repo.recordEvent?.(id, {
+        type: commercialEvent ? historyEventType(commercialEvent) : "reenviada",
+        actor: "recepcion",
+        at: sentAt,
+        detail: { to: target, provider_message_id: result.providerMessageId ?? null, delivery: "no_confirmada" },
     });
-    return { quote: updated, simulated: result.simulated, pdfBytes: pdfBuffer.length };
+    return { quote: updated, simulated: false, pdfBytes: pdfBuffer.length, providerMessageId: result.providerMessageId ?? null, recipient: target };
+}
+
+/**
+ * Cambio manual de estado pedido por recepción (reemplaza el PATCH libre). Solo desde «enviada» y con vigencia;
+ * queda registrado como aceptación/rechazo de RECEPCIÓN (distinto de la aceptación electrónica del cliente).
+ * No genera reservas: la conversión es un paso aparte (ver docs/LB-COT-02_cotizaciones_reservas.md §7).
+ */
+export async function changeQuoteStatusManually(deps: QuoteDeps, id: number, to: QuoteStatus): Promise<QuoteRow> {
+    const now = deps.now ?? (() => new Date());
+    const current = await deps.repo.getQuote(id);
+    if (!current) throw new Error("Cotización no encontrada");
+    const r = validateManualStatusChange(current, to, now());
+    if (!r.ok) throw new Error(r.reason);
+    const updated = await deps.repo.updateQuote(id, { status: r.next }, { expectStatus: current.status });
+    if (!updated) throw new Error("La cotización cambió de estado mientras se procesaba. Recarga la página.");
+    const type = to === "aceptada" ? "aceptada_recepcion" : to === "rechazada" ? "rechazada_recepcion" : "vencida";
+    await deps.repo.recordEvent?.(id, { type, actor: "recepcion", at: now().toISOString() });
+    return updated;
 }

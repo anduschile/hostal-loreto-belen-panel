@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { requireUser } from "@/lib/auth/server";
+import { makeOverlapAuthorization, type OverlapAuthorization } from "./overlapAuth";
 import {
     buildOverrideNote,
     findOverlaps,
@@ -84,7 +85,7 @@ export async function fetchStoredReservation(
     return (data as any) ?? null;
 }
 
-export type GuardResult = { response: NextResponse } | { notesLine: string | null };
+export type GuardResult = { response: NextResponse } | { notesLine: string | null; authorization?: OverlapAuthorization };
 
 /**
  * Aplica la validación antes de escribir.
@@ -125,7 +126,8 @@ export async function guardOverlap(opts: {
         // El rol se lee en el servidor (sesión + hostal_users); no se confía en datos del cliente.
         const auth = await requireUser();
         if (auth.ok && auth.role === "superadmin") {
-            return { notesLine: buildOverrideNote(auth.user.email ?? "superadmin") };
+            // Constancia en la base: quién y cuándo (rol comprobado AQUÍ, en el servidor; el navegador no puede enviarlo).
+            return { notesLine: buildOverrideNote(auth.user.email ?? "superadmin"), authorization: makeOverlapAuthorization(auth.user.email ?? auth.user.id ?? "superadmin") };
         }
     }
 

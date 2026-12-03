@@ -1,5 +1,5 @@
 import { Resend } from "resend";
-import type { SendEmailParams } from "../quotes/service";
+import type { SendEmailParams, SendEmailResult } from "../quotes/service";
 
 // Mismo remitente que el voucher (sendReservationVoucherEmail.ts).
 export const QUOTE_FROM = "Hostal Loreto Belén <reservas@loretobelen.cl>";
@@ -12,7 +12,23 @@ export function isQuoteEmailLive() {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-export function buildQuoteEmail({ toEmail, contactName, code, pdfBuffer, lineSummaries, linePassengers, stay }: SendEmailParams) {
+/** Solo se acepta un enlace https (o http en desarrollo local); cualquier otra cosa se descarta en silencio. */
+function safeReviewUrl(u?: string): string | null {
+    if (!u) return null;
+    try {
+        const x = new URL(u);
+        const local = x.hostname === "localhost" || x.hostname === "127.0.0.1";
+        return x.protocol === "https:" || (x.protocol === "http:" && local) ? x.toString() : null;
+    } catch {
+        return null;
+    }
+}
+
+export function buildQuoteEmail({ toEmail, contactName, code, pdfBuffer, lineSummaries, linePassengers, stay, reviewUrl }: SendEmailParams) {
+    const url = safeReviewUrl(reviewUrl);
+    const reviewHtml = url
+        ? `<tr><td style="padding:0 24px 20px 24px;" align="left"><a href="${esc(url)}" style="display:inline-block;background-color:#065f46;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 22px;border-radius:6px;">Revisar y responder la cotización</a><div style="color:#6b7280;font-size:12px;line-height:1.5;margin-top:8px;">El enlace es personal: no lo reenvíe. El PDF con el detalle completo sigue adjunto.</div></td></tr>`
+        : "";
     const stayHtml = stay
         ? `<tr><td style="padding:0 24px 8px 24px;color:#374151;font-size:14px;line-height:1.6;">${esc(stay)}</td></tr>`
         : "";
@@ -35,6 +51,7 @@ export function buildQuoteEmail({ toEmail, contactName, code, pdfBuffer, lineSum
     </td></tr>
     ${stayHtml}
     ${linesHtml}
+    ${reviewHtml}
     <tr><td style="padding:0 24px 24px 24px;color:#6b7280;font-size:13px;line-height:1.6;">
       Ante cualquier duda, puede responder directamente a este correo.<br><br>
       Saludos,<br><strong>Hostal Loreto Belén</strong>
@@ -46,7 +63,7 @@ export function buildQuoteEmail({ toEmail, contactName, code, pdfBuffer, lineSum
     };
 }
 
-export async function sendQuoteEmail(params: SendEmailParams): Promise<{ simulated: boolean }> {
+export async function sendQuoteEmail(params: SendEmailParams): Promise<SendEmailResult> {
     const payload = buildQuoteEmail(params);
 
     if (!isQuoteEmailLive()) {
@@ -55,13 +72,15 @@ export async function sendQuoteEmail(params: SendEmailParams): Promise<{ simulat
             subject: payload.subject,
             attachment: payload.attachments[0].filename,
             bytes: params.pdfBuffer.length,
+            reviewLink: Boolean(params.reviewUrl), // nunca se registra el enlace: contiene el token
         });
         return { simulated: true };
     }
 
     if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY no está definida.");
     const resend = new Resend(process.env.RESEND_API_KEY);
-    const { error } = await resend.emails.send(payload);
+    const { data, error } = await resend.emails.send(payload);
     if (error) throw new Error(`Error enviando email: ${error.message}`);
-    return { simulated: false };
+    // Resend devuelve un id al ACEPTAR el mensaje; la entrega real solo se conoce por webhook (futuro).
+    return { simulated: false, providerMessageId: data?.id ?? null };
 }

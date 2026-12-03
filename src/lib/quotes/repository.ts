@@ -74,14 +74,15 @@ export const supabaseQuoteRepo: QuoteRepo = {
         if (error) throw new Error(error.message);
         return (data as QuoteRow) ?? null;
     },
-    async updateQuote(id, patch) {
-        const { data, error } = await createClient()
-            .from("hostal_quotes")
-            .update({ ...patch, updated_at: new Date().toISOString() })
-            .eq("id", id)
-            .select("*")
-            .single();
+    async updateQuote(id, patch, opts) {
+        let q = createClient().from("hostal_quotes").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+        if (opts?.expectStatus) q = q.eq("status", opts.expectStatus); // compare-and-set atómico en la propia sentencia
+        const { data, error } = await q.select("*").maybeSingle();
         if (error) throw new Error(error.message);
+        if (!data) {
+            if (opts?.expectStatus) return null; // otra operación cambió el estado
+            throw new Error("Cotización no encontrada");
+        }
         return data as QuoteRow;
     },
     async deleteQuote(id) {
@@ -95,4 +96,11 @@ export async function listQuotes(): Promise<QuoteRow[]> {
     const { data, error } = await createClient().from("hostal_quotes").select("*").order("created_at", { ascending: false }).limit(200);
     if (error) throw new Error(error.message);
     return (data ?? []) as QuoteRow[];
+}
+
+/** Total real de cotizaciones (para avisar cuando la lista está truncada). */
+export async function countQuotes(): Promise<number> {
+    const { count, error } = await createClient().from("hostal_quotes").select("id", { count: "exact", head: true });
+    if (error) throw new Error(error.message);
+    return count ?? 0;
 }
