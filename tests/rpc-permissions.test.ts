@@ -77,6 +77,12 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
         const src = readFileSync(f, "utf8");
         if (!src.includes(".rpc(")) continue;
         const rel = f.replace(/\\/g, "/").split("/src/")[1];
+        // LB-EMP: repositorio de SERVIDOR del control documental (RPC propias, solo service_role; migración E01, no aplicada).
+        if (rel === "lib/docs/repository.ts") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
         assert.ok(rel.startsWith("app/api/public/"), `.rpc() fuera de la API pública: ${rel}`);
         assert.match(src, /@\/lib\/supabase\/server/, `.rpc() sin cliente de servidor: ${rel}`);
         assert.doesNotMatch(src, /"use client"/);

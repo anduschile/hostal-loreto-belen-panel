@@ -108,6 +108,8 @@ const EXPECT: Record<string, string> = {
     "GET companies": "companies:read",
     "POST companies": "companies:write",
     "PATCH companies/[id]": "companies:write",
+    "GET companies/[id]/terms": "companies:read",
+    "PUT companies/[id]/terms": "companies:terms",
     "DELETE companies/[id]": "companies:write",
     "GET daybook": "daybook:read",
     "PUT daybook": "daybook:invoice",
@@ -165,6 +167,12 @@ const EXPECT: Record<string, string> = {
     "DELETE reservations": "reservations:delete",
     "GET reservations/overlaps": "reservations:read",
     "PATCH reservations/[id]/invoice": "daybook:invoice",
+    "GET reservations/[id]/documents": "docs:read",
+    "POST reservations/[id]/documents": "docs:write",
+    "PATCH reservations/[id]/documents": "docs:write",
+    "POST reservations/[id]/documents/terms": "docs:adjust",
+    "POST reservations/[id]/documents/historical": "docs:write",
+    "POST reservations/[id]/documents/verify": "docs:write",
     "POST reservations/[id]/send-confirmation": "reservations:send",
     "POST reservations/[id]/send-voucher": "reservations:send",
     "PATCH reservations/[id]/status": "reservations:write",
@@ -285,7 +293,7 @@ test("housekeeping: SOLO /api/housekeeping (GET y POST); todo lo demás es 403",
 });
 
 test("recepción conserva todo lo operativo; solo pierde lo administrativo que ya tenía vedado", async () => {
-    const admin = new Set(["users:admin", "quotes:settings", "audit:read"]);
+    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust"]); // las dos últimas son NUEVAS (LB-EMP): recepción no pierde nada que ya tuviera
     for (const [key, perm] of Object.entries(EXPECT)) {
         const { can } = await import("../src/lib/auth/permissions");
         assert.equal(can("recepcion", perm), !admin.has(perm), key);

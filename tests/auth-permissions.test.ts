@@ -49,7 +49,7 @@ test("matriz: superadmin todo; recepción sin permisos administrativos; housekee
     const perms = Object.keys(PERMISSIONS);
     for (const p of perms) assert.equal(can("superadmin", p), true, p);
 
-    const admin = ["users:admin", "quotes:settings", "audit:read"];
+    const admin = ["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust"];
     for (const p of admin) assert.equal(can("recepcion", p), false, p);
     for (const p of perms.filter((x) => !admin.includes(x))) assert.equal(can("recepcion", p), true, p);
 
