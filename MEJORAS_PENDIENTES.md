@@ -1,6 +1,6 @@
 # Mejoras Pendientes — Sistema Hostal Loreto Belén
 
-**Última actualización:** 28 de junio 2026
+**Última actualización:** 2 de diciembre 2026 (SEG-01 / H-01 y respaldos)
 **Contexto:** Consolidado de hallazgos durante la implementación del módulo de Gestión de Menús (alojamiento + comida para empresas convenio, caso inicial: Multiexport).
 
 ---
@@ -99,7 +99,7 @@ Para referencia rápida de lo que se sumó al módulo original:
 ### 7.1. LB-COT-01 — Fechas libres (discontinuas) por pasajero
 
 - **Solicitado por:** Fernando, el 30/11/2026.
-- **Estado:** Implementado y validado funcionalmente de forma manual (02/12/2026); pendiente de commit y publicación (requiere autorización explícita).
+- **Estado:** **Cerrado. Publicado en producción el 02/12/2026** (PR #9, commit 4582ae5, deployment de Vercel `READY`). Validado funcionalmente de forma manual en escritorio y en móvil (según lo informado por el equipo). 244/244 pruebas y build en verde al publicar.
 - **Validaciones realizadas:** caso Juan Pérez (7, 8, 10, 18 y 19 de dic. 2026 = 5 noches; 1 Single a $35.000 neto → subtotal $175.000, IVA $33.250, total $208.250); advertencia al cambiar de modalidad y cancelación que conserva la selección; compatibilidad de la modalidad recurrente; dos PDF revisados (fechas y montos correctos); PDF generado en memoria con 20 noches repartidas en 4 meses (1 página, neto $700.000, total $833.000); el calendario general opcional solo rellena líneas sin fechas; `npm test` (244/244) y `npm run build` en verde; `git diff --check` solo advierte por los finales de línea CRLF propios de `calc.ts` (sin errores con `core.whitespace=cr-at-eol`). Lectura de solo consulta en producción: la cotización COT-0024 («andus chile», borrador, total $208.250, `date_mode: libre`, 5 fechas) corresponde a la prueba manual de AndusChile y queda pendiente decidir su eliminación (solo borradores se pueden eliminar; no se tocó).
 - **Problema:** cuando un mismo pasajero necesitaba noches en fechas que no formaban un rango ni una recurrencia (ej. 7-8, 10 y 18-19 de diciembre), había que repetir su nombre en varias líneas.
 - **Solución:** tercera modalidad de fechas por línea, «Fechas libres», junto a «Rango» y «Recurrente». Un calendario de selección múltiple (`MultiDateField.tsx`) permite marcar y desmarcar días sueltos, agregar o quitar bloques (por fecha inicial y final, o con Shift+clic) y navegar entre meses y años sin perder la selección. Máximo 366 noches por línea, como antes.
@@ -126,6 +126,45 @@ El comentario de la columna `lines` describe `[{occupancy, rooms, nights, rate_o
 - [ ] **Falta un entorno aislado de desarrollo y pruebas.** Opciones: proyecto Supabase aparte, rama de Supabase o Supabase local, con `db/cotizador.sql`, `db/cotizador_discount_label.sql` y las migraciones `20261127_*` aplicadas, un usuario de prueba y un `.env` propio. Mientras no exista, las pruebas de guardado deben hacerse con repositorio en memoria (como en `tests/`) o limpiando después el registro de prueba.
 - [ ] **Errores históricos de TypeScript:** `tsc --noEmit` reporta 14 errores (el 02/12/2026; antes se habían contado 19, probablemente sumando líneas de continuación) en archivos ajenos a cotizaciones: scripts, reportes, menús, usuarios, pagos y reservas. Pasan inadvertidos porque `ignoreBuildErrors: true`. Ningún archivo de LB-COT-01 aporta errores.
 - [ ] **Suite de tests:** el diagnóstico antiguo («sin tests») quedó desactualizado; ver sección 3.
+
+### 7.6. SEG-01 — Auditoría de seguridad y arquitectura (02/12/2026)
+
+Diagnóstico de solo lectura sobre `master` (4582ae5). Prioridades: **Alta** = corregir en la primera etapa; **Media** = segunda/tercera etapa; **Baja** = deuda técnica.
+
+| ID | Prioridad | Hallazgo | Estado |
+|---|---|---|---|
+| H-01 | Alta | `hostal_public_create_request` (SECURITY DEFINER) ejecutable por PUBLIC/anon/authenticated: se puede llamar por `/rest/v1/rpc/` saltándose Turnstile, honeypot y CORS; los límites de la base son burlables. | **Aplicada en producción el 03/12/2026 y validada** (ver 7.7) |
+| H-02 | Alta | Dependencias de producción vulnerables (`next`, `zod`, `postcss`, `sharp`, `source-map-js`, `uuid`/`exceljs`): 10 en `npm audit --omit=dev`. | Pendiente |
+| H-03 | Media | Casi ninguna ruta `/api` valida rol: cualquier usuario activo (incluido `housekeeping`) accede a pagos, huéspedes, reservas, empresas, menús. | Pendiente |
+| H-04 | Media | `PUT /api/guests` pasa el cuerpo sin validar a `.update()` (mass-assignment). | Pendiente |
+| H-05 | Media | Sin rate limiting a nivel de aplicación. | Pendiente |
+| H-06 | Media | `/api/users` (POST/PATCH) sin validar email, contraseña ni rol. | Pendiente |
+| H-07 | Media | Proyecto Supabase compartido con otras apps: tablas sin RLS, funciones SECURITY DEFINER expuestas, buckets públicos, contraseñas filtradas sin proteger. | Pendiente (fuera del alcance del hostal) |
+| H-08 | Media | `localhost` escribe en producción con `service_role`. | Pendiente |
+| H-09 | Media | Subida de fotos de menú valida solo el MIME declarado (el bucket limita MIME y tamaño). | Pendiente |
+| H-10 | Media | Envío de cotización/voucher admite correo destino arbitrario (exige sesión). | Pendiente |
+| H-11 | Baja | Errores internos de Postgres devueltos al cliente. | Pendiente |
+| H-12 | Baja | `/api/companies` devuelve array plano (11 consumidores). | Pendiente |
+| H-13 | Baja | TypeScript sin `strict`, `ignoreBuildErrors: true`, 14 errores (incluye tipado de `auth.response` en `/api/users*`). | Pendiente |
+| H-14 | Baja | `ReservationFormModal.tsx` de 100 KB y 3 propiedades duplicadas (líneas 633-635). | Pendiente |
+| H-15 | Baja | Logs y SQL sueltos versionados (`build_error.log`, `error.log`, `lint_error.log`, `build_try_2.log`, `build_log.txt`, `supa_*.sql`, `guests_schema.sql`); sin secretos. | Pendiente |
+| H-16 | Baja | Carpeta huérfana `src/app/(panel)/` (6 páginas vacías servidas en `/usuarios`, `/pagos`…). | Pendiente |
+| H-17 | Baja | Historial de migraciones de Supabase desalineado con `supabase/migrations/`; RLS y funciones públicas sin SQL versionado. | Pendiente |
+| H-18 | Baja | Texto de WhatsApp duplicado y error TS en `WhatsappPreviewModal`. | Pendiente |
+
+No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restauración; variables de Vercel (Turnstile, sal, orígenes, Resend); Turnstile en el sitio `loretobelen-web`; base usada por los previews de Vercel.
+
+### 7.7. SEG-01 / H-01 — Aplicada en producción (03/12/2026)
+
+- **Qué hizo:** revocó `EXECUTE` de `PUBLIC`, `anon` y `authenticated` sobre `public.hostal_public_create_request(date,date,text,integer,integer,text,text,text,text,text,integer,text)` y conservó `service_role`. No cambió la lógica, datos, tablas, RLS, roles ni privilegios por defecto, y no tocó otras funciones ni apps.
+- **Aplicación:** solo el archivo `supabase/migrations/20261202230000_seg01_h01_revocar_ejecucion_rpc_solicitudes_web.sql`, ejecutado completo (transacción con comprobaciones internas) en el proyecto `khryuvmashcqwsuhhsdd`, sin `db push` ni otras migraciones. Registrada en `supabase_migrations.schema_migrations` con versión `20261202230000` y el mismo nombre del archivo (13 filas; la anterior era `20261202200236`, de otra app).
+- **Permisos antes → después** (`proacl` ordenado): `=X/postgres, anon, authenticated, postgres, service_role` → `postgres=X/postgres, service_role=X/postgres`. Efectivos: `anon` t→f, `authenticated` t→f, `authenticator` t→f, `service_role` t→t, `postgres` t→t; ya no hay entrada `PUBLIC`.
+- **Sin otros cambios (verificado):** md5 de la definición idéntico (`76603a59cbc24b2b83689004474a0159`), propietario `postgres`, `SECURITY DEFINER`, `search_path=public`; funciones vecinas con la misma ACL; 5 políticas RLS que dependen de `hostal_is_*`; volúmenes iguales (2.523 reservas, 1 solicitud web, 890 huéspedes).
+- **APIs públicas tras el cambio:** `GET /api/public/health` 200 `{"ok":true}`; `GET /api/public/availability` 200; `POST /api/public/reservation-requests` con `{}` → 400 `solicitud_invalida` (sin crear registros). Los logs de Postgres no muestran errores del hostal posteriores ni llamadas anónimas a la RPC.
+- **Pendiente:** probar una solicitud web **válida** de extremo a extremo (no se crean reservas ficticias en producción); la próxima solicitud real es esa prueba. El backend usa `service_role` y no depende de los permisos revocados.
+- **Archivos:** migración, `supabase/rollback/20261202230000_seg01_h01_rollback.sql`, `supabase/validation/seg01_h01_validacion.sql`, `tests/rpc-permissions.test.ts`.
+- **Advertencia:** la reversión vuelve a habilitar la exposición anónima; no usarla automáticamente ante una incidencia.
+- **Evidencia previa** guardada fuera del repositorio (permisos restringidos): definición, ACL original, dependencias y privilegios efectivos.
 
 ---
 

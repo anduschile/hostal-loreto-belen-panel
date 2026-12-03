@@ -1,0 +1,97 @@
+// SEG-01 / H-01: arquitectura de acceso a las funciones RPC del hostal.
+// Pruebas estáticas (no tocan la base): la migración, la reversión y los consumidores en el código.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const read = (p: string) => readFileSync(join(root, p), "utf8");
+
+const SIG = "public.hostal_public_create_request(date,date,text,integer,integer,text,text,text,text,text,integer,text)";
+const migration = read("supabase/migrations/20261202230000_seg01_h01_revocar_ejecucion_rpc_solicitudes_web.sql");
+const rollback = read("supabase/rollback/20261202230000_seg01_h01_rollback.sql");
+const sqlOnly = (s: string) => s.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").toLowerCase();
+
+function walk(dir: string, out: string[] = []): string[] {
+    for (const f of readdirSync(dir)) {
+        const p = join(dir, f);
+        if (statSync(p).isDirectory()) walk(p, out);
+        else if (/\.(ts|tsx)$/.test(f)) out.push(p);
+    }
+    return out;
+}
+
+test("la migración revoca PUBLIC, anon y authenticated con la firma exacta y conserva service_role", () => {
+    const sql = sqlOnly(migration);
+    for (const role of ["public", "anon", "authenticated"]) {
+        assert.ok(sql.includes(`revoke execute on function ${SIG} from ${role};`), `falta revoke de ${role}`);
+    }
+    assert.ok(sql.includes(`grant execute on function ${SIG} to service_role;`));
+    assert.doesNotMatch(sql, /revoke[^;]*service_role/);
+});
+
+test("la migración es transaccional y se limita a esa función", () => {
+    const sql = sqlOnly(migration);
+    assert.match(sql, /^\s*begin;/);
+    assert.match(sql.trim(), /commit;$/);
+    // Todo revoke/grant apunta a la misma firma.
+    const stmts = sql.match(/(revoke|grant)\s+[^;]*;/g) ?? [];
+    assert.equal(stmts.length, 4);
+    for (const s of stmts) assert.ok(s.includes(SIG), `sentencia fuera de alcance: ${s}`);
+    // Sin lógica, datos, RLS, roles ni privilegios por defecto.
+    for (const banned of [
+        "create or replace function", "alter default privileges", "create policy", "alter policy", "drop ",
+        "alter table", "insert ", "update ", "delete ", "create role", "alter role", "all functions", "all tables",
+    ]) {
+        assert.ok(!sql.includes(banned), `la migración contiene «${banned}»`);
+    }
+    for (const other of ["hostal_is_", "hostal_free_rooms", "hostal_public_availability", "buin", "dysa", "codpi", "natales", "eh_"]) {
+        assert.ok(!sql.replace(SIG, "").includes(other), `la migración menciona «${other}»`);
+    }
+});
+
+test("la reversión restaura exactamente los permisos previos y no está en la carpeta de migraciones", () => {
+    const sql = sqlOnly(rollback);
+    for (const role of ["public", "anon", "authenticated", "service_role"]) {
+        assert.ok(sql.includes(`grant execute on function ${SIG} to ${role};`), `falta grant a ${role}`);
+    }
+    const migrations = readdirSync(join(root, "supabase/migrations"));
+    assert.ok(!migrations.some((f) => f.includes("rollback")));
+});
+
+test("el único consumidor de hostal_public_create_request es la API pública con el cliente de servidor", () => {
+    const files = walk(join(root, "src")).filter((f) => readFileSync(f, "utf8").includes("hostal_public_create_request"));
+    assert.deepEqual(
+        files.map((f) => f.replace(/\\/g, "/").split("/src/")[1]),
+        ["app/api/public/reservation-requests/route.ts"]
+    );
+    const src = readFileSync(files[0], "utf8");
+    assert.match(src, /from "@\/lib\/supabase\/server"/);
+    assert.doesNotMatch(src, /createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+});
+
+test("ningún código de navegador ni de otro módulo llama a .rpc() con la clave anon", () => {
+    for (const f of walk(join(root, "src"))) {
+        const src = readFileSync(f, "utf8");
+        if (!src.includes(".rpc(")) continue;
+        const rel = f.replace(/\\/g, "/").split("/src/")[1];
+        assert.ok(rel.startsWith("app/api/public/"), `.rpc() fuera de la API pública: ${rel}`);
+        assert.match(src, /@\/lib\/supabase\/server/, `.rpc() sin cliente de servidor: ${rel}`);
+        assert.doesNotMatch(src, /"use client"/);
+    }
+});
+
+test("los parámetros que envía la API coinciden con la firma de la función versionada", () => {
+    const def = read("supabase/migrations/20261125_idempotencia_solicitudes_web.sql");
+    const sig = def.match(/create or replace function public\.hostal_public_create_request\(([\s\S]*?)\)\s*returns/i)![1];
+    const declared = [...sig.matchAll(/^\s*(p_\w+)\s+(\w+)/gm)].map((m) => m[1]).sort();
+    const route = read("src/app/api/public/reservation-requests/route.ts");
+    const call = route.match(/rpc\("hostal_public_create_request",\s*\{([\s\S]*?)\}\)/)![1];
+    const sent = [...call.matchAll(/(p_\w+):/g)].map((m) => m[1]).sort();
+    assert.deepEqual(sent, declared);
+    // Y los tipos de la migración de permisos corresponden a esos 12 parámetros.
+    assert.equal(declared.length, 12);
+    assert.equal(SIG.split("(")[1].split(",").length, 12);
+});
