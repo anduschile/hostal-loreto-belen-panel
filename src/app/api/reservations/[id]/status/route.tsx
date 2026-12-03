@@ -7,6 +7,8 @@ import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlap
 import { appendNote } from "@/lib/reservations/overlap";
 import { buildStatusUpdatePayload, notifyConfirmation, planStatusChange } from "@/lib/reservations/statusChange";
 import { sendConfirmationEmail } from "@/lib/public-api/emails";
+import { guardCheckout } from "@/lib/docs/checkoutGuard";
+import { actorRef } from "@/lib/docs/actor";
 
 export async function PATCH(
     req: NextRequest,
@@ -55,6 +57,14 @@ export async function PATCH(
         });
         if ("response" in guard) return guard.response;
 
+        // LB-EMP-02A: si faltan documentos de respaldo, el check-out exige revisión y observación (validado AQUÍ, en el servidor).
+        // Nunca impide la salida: solo detiene esta petición hasta que la revisión quede registrada.
+        const gate = await guardCheckout({
+            reservationId, prevStatus: prev.status, nextStatus: status,
+            review: validation.data.doc_review, actor: () => actorRef(auth.user),
+        });
+        if ("body" in gate) return NextResponse.json(gate.body, { status: gate.status });
+
         // Solicitudes web: al confirmar o rechazar se limpia el hold; al confirmar además se avisa al huésped.
         const plan = planStatusChange(prev, status);
         const updatePayload = buildStatusUpdatePayload(
@@ -96,7 +106,7 @@ export async function PATCH(
         revalidatePath("/panel/libro-dia");
         revalidatePath("/panel/reservas");
 
-        return NextResponse.json({ ok: true, data });
+        return NextResponse.json({ ok: true, data, ...(gate.verification ? { doc_verification: gate.verification } : {}) });
 
     } catch (error: any) {
         console.error("Server Error:", error);

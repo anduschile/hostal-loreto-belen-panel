@@ -5,6 +5,7 @@ import { getGuests } from "@/lib/data/guests";
 import { isIsoDay } from "@/lib/reservations/range";
 import { parseCodigoParam, rangeForDeepLink } from "@/lib/reservations/deeplink";
 import ReservasList from "./ReservasList";
+import { docControlEnabled } from "@/lib/docs/config";
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +58,7 @@ export default async function ReservasPage({ searchParams }: { searchParams: Sea
         rooms={rooms ?? []}
         guests={guests ?? []}
         highlightCode={deep.highlightCode}
+        docControl={docControlEnabled()}
       />
     </div>
   );

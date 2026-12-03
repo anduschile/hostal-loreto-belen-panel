@@ -13,6 +13,8 @@ import {
 } from "@/lib/validators/reservations";
 import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlapGuard";
 import { appendNote } from "@/lib/reservations/overlap";
+import { guardCheckout } from "@/lib/docs/checkoutGuard";
+import { actorRef } from "@/lib/docs/actor";
 
 export const dynamic = "force-dynamic";
 
@@ -125,6 +127,13 @@ export async function PUT(req: Request) {
 
         // Solo se valida si cambió habitación/fechas/estado hacia uno que bloquea.
         const prev = await fetchStoredReservation(parsed.id);
+
+        // LB-EMP-02A: el formulario también puede poner «checked_out»: misma comprobación documental, validada en el servidor.
+        const gate = await guardCheckout({
+            reservationId: parsed.id, prevStatus: prev?.status, nextStatus: parsed.status,
+            review: body.doc_review, actor: () => actorRef(auth.user),
+        });
+        if ("body" in gate) return NextResponse.json(gate.body, { status: gate.status });
         const guard = await guardOverlap({
             prev,
             next: parsed,
@@ -147,7 +156,7 @@ export async function PUT(req: Request) {
             );
         }
 
-        return NextResponse.json({ ok: true, data: updated });
+        return NextResponse.json({ ok: true, data: updated, ...(gate.verification ? { doc_verification: gate.verification } : {}) });
     } catch (e: any) {
         return NextResponse.json(
             { ok: false, error: e.message },

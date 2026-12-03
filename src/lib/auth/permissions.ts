@@ -35,6 +35,7 @@ export const PERMISSIONS = {
     "menus:read": FRONT,
     "meals:read": FRONT,
     "reports:read": FRONT,
+    "docs:read": FRONT, // LB-EMP-02A: control documental de salidas y referencias documentales
     "rooms:read": FRONT, // las habitaciones incluyen tarifa, capacidad y disponibilidad comercial
     "housekeeping:read": FLOOR,
     // Creación / modificación
@@ -43,6 +44,7 @@ export const PERMISSIONS = {
     "daybook:invoice": FRONT,
     "guests:write": FRONT,
     "companies:write": FRONT,
+    "docs:write": FRONT, // LB-EMP-02A: registrar / invalidar referencias documentales (OC, HES, CECO, constancias…)
     "payments:write": FRONT,
     "quotes:write": FRONT,
     "quotes:send": FRONT,
@@ -61,6 +63,8 @@ export const PERMISSIONS = {
     // Administrativos
     "users:admin": ADMIN,
     "quotes:settings": ADMIN,
+    "companies:terms": ADMIN, // LB-EMP-01A: condiciones comerciales y documentales por empresa (configuración sensible)
+    "docs:adjust": ADMIN, // LB-EMP-02A: ajuste justificado de los requisitos documentales de una operación
     "audit:read": ADMIN,
     // Sesión propia
     "session:me": ALL,
@@ -87,6 +91,7 @@ export const PAGE_PERMISSIONS = {
     "/panel/huespedes": "guests:read",
     "/panel/registro-huespedes": "guests:read",
     "/panel/empresas": "companies:read",
+    "/panel/documentos": "docs:read", // LB-EMP-02A: control documental de salidas
     "/panel/cotizaciones": "quotes:read",
     "/panel/cotizaciones/tarifas": "quotes:settings",
     "/panel/pagos": "payments:read",

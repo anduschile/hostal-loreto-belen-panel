@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { Reservation, Guest, HostalRoom } from "@/types/hostal";
 import { differenceInDays, parseISO } from "date-fns";
+import CheckoutDocDialog, { parseDocPending, type CheckoutDocInfo } from "@/components/docs/CheckoutDocDialog";
 
 type Props = {
     isOpen: boolean;
@@ -586,6 +587,10 @@ export default function ReservationFormModal({
 
     // Internal function to save the reservation and optionally update guest
     // Returns { ok: boolean, reservationId?: number, error?: string }
+    // LB-EMP-02A: revisión documental del check-out (el servidor responde 409 «documentacion_pendiente» si faltan documentos).
+    const [docPending, setDocPending] = useState<CheckoutDocInfo | null>(null);
+    const docReviewRef = useRef<{ acknowledged: true; justification: string } | null>(null);
+
     const handleSaveInternal = async (): Promise<{ ok: boolean, reservationId?: number, data?: any, error?: string }> => {
         // Validation
         if (formFulfillmentType === "INTERNAL") {
@@ -678,8 +683,9 @@ export default function ReservationFormModal({
                 res = await fetch("/api/reservations", {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id: rAny.id, ...payload }),
+                    body: JSON.stringify({ id: rAny.id, ...payload, ...(docReviewRef.current ? { doc_review: docReviewRef.current } : {}) }),
                 });
+                docReviewRef.current = null;
             } else {
                 res = await fetch("/api/reservations", {
                     method: "POST",
@@ -689,6 +695,11 @@ export default function ReservationFormModal({
             }
 
             const data = await res.json();
+            const pendingDocs = reservationToEdit ? parseDocPending(Number(rAny.id), res.status, data) : null;
+            if (pendingDocs) {
+                setDocPending(pendingDocs);
+                return { ok: false, error: "documentacion_pendiente" };
+            }
             if (res.status === 409 && data?.error === "habitacion_ocupada") {
                 // Cambió algo entre la consulta y el guardado: se muestra el mismo pop-up y el formulario sigue abierto.
                 const list = Array.isArray(data.conflicts) ? data.conflicts : [];
@@ -706,6 +717,7 @@ export default function ReservationFormModal({
             // Assuming data.data is the reservation object with an ID.
             const savedId = reservationToEdit ? rAny.id : (data.data?.id || data.id); // Adjust based on your API response structure
 
+            if (data?.doc_verification) toast.warning(data.doc_verification === "pendiente" ? "La documentación del check-out NO pudo comprobarse (fallo técnico). Quedó como «verificación pendiente» en el dashboard." : "La documentación del check-out NO pudo comprobarse ni dejarse registrada como pendiente. Avise a soporte y revise los documentos de esta reserva.", { duration: 15000 });
             return { ok: true, reservationId: Number(savedId), data: data };
 
         } catch (error: any) {
@@ -735,7 +747,7 @@ export default function ReservationFormModal({
         }
 
         if (!result.ok) {
-            if (result.error === "habitacion_ocupada") toast.dismiss(toastId);
+            if (result.error === "habitacion_ocupada" || result.error === "documentacion_pendiente") toast.dismiss(toastId);
             else toast.error(result.error, { id: toastId });
             setIsSubmitting(false);
             submitLockRef.current = false;
@@ -1726,6 +1738,18 @@ export default function ReservationFormModal({
             </div >
 
             {/* POP-UP: HABITACIÓN OCUPADA */}
+            {docPending && (
+                <CheckoutDocDialog
+                    info={docPending}
+                    busy={isSubmitting}
+                    onCancel={() => setDocPending(null)}
+                    onConfirm={(review) => {
+                        docReviewRef.current = review;
+                        setDocPending(null);
+                        void handleSubmit();
+                    }}
+                />
+            )}
             {showOverlapModal && overlapConflicts.length > 0 && (
                 <div className="fixed inset-0 bg-black/70 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
