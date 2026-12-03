@@ -77,10 +77,11 @@ export const supabaseQuoteRepo: QuoteRepo = {
     async updateQuote(id, patch, opts) {
         let q = createClient().from("hostal_quotes").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
         if (opts?.expectStatus) q = q.eq("status", opts.expectStatus); // compare-and-set atómico en la propia sentencia
+        if (opts?.expectUpdatedAt) q = q.eq("updated_at", opts.expectUpdatedAt); // ...y sobre la versión leída (la edición simultánea también cuenta)
         const { data, error } = await q.select("*").maybeSingle();
         if (error) throw new Error(error.message);
         if (!data) {
-            if (opts?.expectStatus) return null; // otra operación cambió el estado
+            if (opts?.expectStatus || opts?.expectUpdatedAt) return null; // otra operación cambió el estado o el contenido
             throw new Error("Cotización no encontrada");
         }
         return data as QuoteRow;

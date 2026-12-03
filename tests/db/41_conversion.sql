@@ -8,7 +8,8 @@ begin
   return q;
 end $$;
 create or replace function public.lb_item(p_key text, p_room bigint, p_guest bigint, p_in date, p_out date, p_adults int, p_net numeric, p_total numeric) returns jsonb language sql as $$
-  select jsonb_build_object('key',p_key,'room_id',p_room,'guest_id',p_guest,'check_in',p_in,'check_out',p_out,'adults',p_adults,'children',0,'net',p_net,'total',p_total,'label','Cotización ficticia '||p_key) $$;
+  select jsonb_build_object('key',p_key,'room_id',p_room,'guest_id',p_guest,'check_in',p_in,'check_out',p_out,'adults',p_adults,'children',0,'net',p_net,'total',p_total,'label','Cotización ficticia '||p_key,
+    'companions', coalesce((select jsonb_agg(jsonb_build_object('name','Acompañante ficticio '||g,'document','')) from generate_series(1, greatest(p_adults - 1, 0)) g), '[]'::jsonb)) $$;
 create or replace function public.lb_room(p_code text) returns bigint language sql stable as $$ select id from public.hostal_rooms where code = p_code $$;
 create or replace function public.lb_guest(p_doc text) returns bigint language sql stable as $$ select id from public.hostal_guests where document_number = p_doc $$;
 create or replace function public.lb_count(p_q bigint) returns bigint language sql stable as $$ select count(*) from public.hostal_reservations where quote_id = p_q $$;
@@ -124,4 +125,53 @@ select lb_assert(lb_err('insert into public.hostal_reservations (code,status,che
 select lb_assert(lb_err('select set_config(''hostal.in_conversion'',''1'',false)') = '' and lb_err('insert into public.hostal_reservations (code,status,check_in,check_out,adults,children,room_id,fulfillment_type,overlap_authorized_by,overlap_authorized_at) values (''M-9'',''pending'',current_date+31,current_date+32,1,0,(select id from public.hostal_rooms where code=''101''),''INTERNAL'',''x@example.invalid'',now())') like '23P01:%', 'dentro de la conversión la autorización administrativa se DESCARTA: no puede forzar solapes');
 select lb_err('select set_config(''hostal.in_conversion'','''',false)');
 select lb_assert((select count(*) from public.hostal_reservations where quote_id is not null and overlap_authorized_by is not null) = 0, 'ninguna reserva generada por cotización tiene overlap_authorized_by');
+reset role;
+
+-- ---- Pasajeros y acompañantes (modelo existente: companions_json) · capacidad adultos/niños --------------------------------------
+create or replace function public.lb_it(p_key text, p_room text, p_guest text, p_in date, p_out date, p_adults int, p_net numeric, p_total numeric, p_comp jsonb) returns jsonb language sql as $$
+  select jsonb_build_object('key',p_key,'room_id',lb_room(p_room),'guest_id',lb_guest(p_guest),'check_in',p_in,'check_out',p_out,'adults',p_adults,'children',0,'net',p_net,'total',p_total,'label','Cotización ficticia','companions',p_comp) $$;
+set role service_role;
+select count(*) as g0 from public.hostal_guests \gset
+-- Single: un pasajero, sin acompañantes
+reset role; select lb_set('qa1', lb_accepted(lb_d(400), lb_d(402), '[{"occupancy":"single","rooms":1,"nights":2}]', 100000, 119000)); set role service_role;
+select lb_assert((lb_gen(lb_get('qa1'), jsonb_build_array(lb_it('L0-R0-S0','101','FICT-001',lb_d(400),lb_d(402),1,100000,119000,'[]'))))->>'result' = 'generadas', 'single: un pasajero, sin acompañantes, se genera');
+select lb_assert((select companions_json = '[]'::jsonb and adults = 1 from public.hostal_reservations where quote_id = lb_get('qa1')), 'single: companions_json vacío (como una reserva manual sin acompañantes)');
+-- Doble con dos pasajeros identificados: el segundo viaja en companions_json con el modelo existente (name, document)
+reset role; select lb_set('qa2', lb_accepted(lb_d(410), lb_d(412), '[{"occupancy":"doble","rooms":1,"nights":2}]', 100000, 119000)); set role service_role;
+select lb_assert((lb_gen(lb_get('qa2'), jsonb_build_array(lb_it('L0-R0-S0','102','FICT-001',lb_d(410),lb_d(412),2,100000,119000,'[{"name":"Persona Ficticia B","document":"FICT-B1"}]'))))->>'result' = 'generadas', 'doble con dos pasajeros identificados: se genera');
+select lb_assert((select companions_json = '[{"name":"Persona Ficticia B","document":"FICT-B1"}]'::jsonb and adults = 2 from public.hostal_reservations where quote_id = lb_get('qa2')), 'el acompañante quedó en companions_json (sin guest_id: nadie se vinculó por nombre) y adults = 2');
+select lb_assert((select count(*) from public.hostal_guests) = :g0, 'no se crearon huéspedes durante las conversiones');
+-- Doble con el acompañante PENDIENTE de identificar: la base lo impide y no crea nada
+reset role; select lb_set('qa3', lb_accepted(lb_d(420), lb_d(422), '[{"occupancy":"doble","rooms":1,"nights":2}]', 100000, 119000)); set role service_role;
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,'[]')))) like 'P0001:ACOMPANANTES_INCOMPLETOS%', 'doble con acompañante pendiente de identificar: conversión impedida');
+select lb_assert(lb_count(lb_get('qa3')) = 0 and (select conversion_status from public.hostal_quotes where id = lb_get('qa3')) = 'pendiente_asignacion', '...no se creó ninguna reserva y la cotización sigue pendiente de asignación');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,'[{"name":"A"},{"name":"B"}]')))) like 'P0001:ACOMPANANTES_INCOMPLETOS%', 'acompañantes de más tampoco (deben ser exactamente adultos − 1)');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,'[{"name":"  ","document":"x"}]')))) like 'P0001:ACOMPANANTE_SIN_NOMBRE%', 'un acompañante sin nombre no cuenta como identificado');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,'{"name":"x"}')))) like 'P0001:ACOMPANANTES_INVALIDOS%', 'la estructura de acompañantes debe ser una lista');
+-- Vínculos EXPLÍCITOS con huéspedes existentes: validados por la base
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,jsonb_build_array(jsonb_build_object('name','x','guest_id',lb_guest('FICT-001'))))))) like 'P0001:ACOMPANANTE_ES_TITULAR%', 'el titular no puede ser su propio acompañante');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,jsonb_build_array(jsonb_build_object('name','x','guest_id',lb_guest('FICT-009'))))))) like 'P0001:HUESPED_INVALIDO%', 'un acompañante vinculado a un huésped inactivo se rechaza');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa3'), jsonb_build_array(lb_it('L0-R0-S0','103','FICT-001',lb_d(420),lb_d(422),2,100000,119000,jsonb_build_array(jsonb_build_object('name','x','guest_id',999999)))))) like 'P0001:HUESPED_INVALIDO%', '...o inexistente');
+-- Triple (3 adultos = titular + 2 acompañantes)
+reset role; select lb_set('qa4', lb_accepted(lb_d(430), lb_d(432), '[{"occupancy":"triple","rooms":1,"nights":2}]', 100000, 119000)); set role service_role;
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa4'), jsonb_build_array(lb_it('L0-R0-S0','201','FICT-001',lb_d(430),lb_d(432),3,100000,119000,'[{"name":"B"}]')))) like 'P0001:ACOMPANANTES_INCOMPLETOS%', 'triple con un solo acompañante: incompleto');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa4'), jsonb_build_array(lb_it('L0-R0-S0','201','FICT-001',lb_d(430),lb_d(432),3,100000,119000,jsonb_build_array(jsonb_build_object('name','B','guest_id',lb_guest('FICT-002')),jsonb_build_object('name','C','guest_id',lb_guest('FICT-002'))))))) like 'P0001:ACOMPANANTE_REPETIDO%', 'el mismo huésped no puede ser dos acompañantes');
+select lb_assert((lb_gen(lb_get('qa4'), jsonb_build_array(lb_it('L0-R0-S0','201','FICT-001',lb_d(430),lb_d(432),3,100000,119000,jsonb_build_array(jsonb_build_object('name','ignorado','document','x','guest_id',lb_guest('FICT-002')),jsonb_build_object('name','Persona Ficticia C','document','FICT-C1'))))))->>'result' = 'generadas', 'triple con titular + 2 acompañantes (uno vinculado explícitamente) se genera');
+select lb_assert((select jsonb_array_length(companions_json) = 2 and (companions_json->0->>'guest_id')::bigint = lb_guest('FICT-002') and not (companions_json->1 ? 'guest_id') from public.hostal_reservations where quote_id = lb_get('qa4')), 'el vínculo existe solo donde recepción lo eligió; el otro acompañante queda sin guest_id');
+-- Fechas discontinuas: la misma habitación en dos tramos; cada reserva conserva sus acompañantes
+reset role; select lb_set('qa5', lb_accepted(lb_d(440), lb_d(446), jsonb_build_array(jsonb_build_object('occupancy','doble','rooms',1,'nights',4,'dates',jsonb_build_array(lb_d(440),lb_d(441),lb_d(444),lb_d(445)))), 100000, 119000)); set role service_role;
+select lb_assert((lb_gen(lb_get('qa5'), jsonb_build_array(
+    lb_it('L0-R0-S0','101','FICT-001',lb_d(440),lb_d(442),2,50000,59500,'[{"name":"Persona Ficticia B","document":""}]'),
+    lb_it('L0-R0-S1','101','FICT-001',lb_d(444),lb_d(446),2,50000,59500,'[{"name":"Persona Ficticia B","document":""}]'))))->>'result' = 'generadas', 'fechas discontinuas: dos reservas, mismo titular y acompañante');
+select lb_assert((select count(*) = 2 and bool_and(companions_json->0->>'name' = 'Persona Ficticia B') from public.hostal_reservations where quote_id = lb_get('qa5')), 'cada tramo conserva su acompañante en companions_json');
+-- Capacidad: modelo adultos/niños por separado (una doble 2+1 NO admite 3 adultos)
+reset role; select lb_set('qa6', lb_accepted(lb_d(450), lb_d(452), '[{"occupancy":"triple","rooms":1,"nights":2}]', 100000, 119000)); set role service_role;
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa6'), jsonb_build_array(lb_it('L0-R0-S0','101','FICT-001',lb_d(450),lb_d(452),3,100000,119000,'[{"name":"B"},{"name":"C"}]')))) like 'P0001:CAPACIDAD_EXCEDIDA%', 'una habitación de 2 adultos + 1 niño no admite 3 adultos');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa6'), (select jsonb_agg(jsonb_set(e, '{children}', '2')) from jsonb_array_elements(jsonb_build_array(lb_it('L0-R0-S0','201','FICT-001',lb_d(450),lb_d(452),3,100000,119000,'[{"name":"B"},{"name":"C"}]'))) e))) like 'P0001:CAPACIDAD_EXCEDIDA%', 'tampoco más niños que la capacidad de niños');
+
+-- Noches exactas: la misma cantidad total de noches pero en OTRAS fechas se rechaza (no basta con la suma)
+reset role; select lb_set('qa7', lb_accepted(lb_d(460), lb_d(466), jsonb_build_array(jsonb_build_object('occupancy','doble','rooms',1,'nights',2,'dates',jsonb_build_array(lb_d(460),lb_d(461)))), 100000, 119000)); set role service_role;
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa7'), jsonb_build_array(lb_it('L0-R0-S0','101','FICT-001',lb_d(464),lb_d(466),2,100000,119000,'[{"name":"B"}]')))) like 'P0001:NOCHES_DISTINTAS%', 'dos noches cotizadas (460-461) y un plan de dos noches en OTRAS fechas (464-465): rechazado');
+select lb_assert(lb_err(format('select lb_gen(%s, %L::jsonb)', lb_get('qa7'), jsonb_build_array(lb_it('L0-R0-S0','101','FICT-001',lb_d(461),lb_d(463),2,100000,119000,'[{"name":"B"}]')))) like 'P0001:NOCHES_DISTINTAS%', 'un plan desplazado un día (461-462) tampoco cuadra con las noches contratadas');
+select lb_assert((lb_gen(lb_get('qa7'), jsonb_build_array(lb_it('L0-R0-S0','101','FICT-001',lb_d(460),lb_d(462),2,100000,119000,'[{"name":"B"}]'))))->>'result' = 'generadas', 'el plan que cubre exactamente las noches contratadas se genera');
 reset role;

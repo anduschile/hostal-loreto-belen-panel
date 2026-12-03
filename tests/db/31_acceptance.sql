@@ -35,6 +35,7 @@ select lb_assert(lb_err('truncate public.hostal_quote_events') like '42501:HISTO
 -- datos: tokens ligados a versión y destinatario
 select lb_set('q1', lb_quote('enviada'));
 select lb_set('t1', (select public.hostal_quote_issue_link(lb_get('q1'), lb_h('tok-1'), lb_h('v1'), lb_h('ana@example.invalid'), now() + interval '30 days', 'user-2')));
+select public.hostal_quote_replace_links(lb_get('q1'), lb_get('t1'));   -- el envío de t1 se confirma (deja de estar «en curso»)
 select lb_assert(lb_err(format('select public.hostal_quote_issue_link(%s, ''abc'', ''x'', ''y'', now()+interval ''1 day'')', lb_get('q1'))) like '23514:%', 'un hash mal formado no se almacena');
 -- el token jamás se almacena: solo su hash
 select lb_assert(not exists (select 1 from public.hostal_quote_access_tokens where token_hash = 'tok-1'), 'no existe el token en claro');
@@ -83,6 +84,7 @@ select lb_assert(lb_err(format('select public.hostal_quote_issue_link(%s, %L, %L
 -- reemplazo de enlaces
 select lb_set('q7', lb_quote('enviada'));
 select lb_set('t7a', public.hostal_quote_issue_link(lb_get('q7'), lb_h('tok-7a'), lb_h('v7'), lb_h('x'), now() + interval '30 days'));
+select public.hostal_quote_replace_links(lb_get('q7'), lb_get('t7a'));   -- el primer envío se confirma
 select lb_set('t7b', public.hostal_quote_issue_link(lb_get('q7'), lb_h('tok-7b'), lb_h('v7'), lb_h('x'), now() + interval '30 days'));
 select lb_assert(public.hostal_quote_replace_links(lb_get('q7'), lb_get('t7b')) = 1, 'el reenvío revoca el enlace anterior');
 select lb_assert(public.hostal_quote_record_decision(lb_h('tok-7a'), lb_h('v7'), 'aceptar') = '{"result":"invalida"}', 'el enlace reemplazado ya no sirve');
@@ -127,4 +129,57 @@ select lb_assert(lb_err(format('select public.hostal_quote_notification_claim(%s
 reset role;
 set role anon;
 select lb_assert(lb_err(format('select public.hostal_quote_notification_result(%s, %L, %L)', lb_get('qn'), 'rechazo_interna', 'enviado')) like '42501:%', 'anon NO puede registrar resultados de avisos');
+reset role;
+
+-- ---- ENVÍO: versión reservada, un solo envío a la vez y edición bloqueada mientras el envío está en curso ------------------------
+-- (la aplicación hace: leer -> reservar la versión -> emitir enlace -> enviar el correo -> confirmar con la misma versión)
+select lb_set('qe', lb_quote('borrador'));
+set role service_role;
+select updated_at::text as ve0 from public.hostal_quotes where id = lb_get('qe') \gset
+with u as (update public.hostal_quotes set updated_at = now() where id = lb_get('qe') and status = 'borrador' and updated_at = :'ve0'::timestamptz returning updated_at::text as v)
+  select count(*) as n1, max(v) as ve1 from u \gset
+select lb_assert(:n1 = 1 and :'ve1' <> :'ve0', 'la reserva del envío (escritura sobre la versión leída) se concede y la base AVANZA la versión');
+with u as (update public.hostal_quotes set updated_at = now() where id = lb_get('qe') and status = 'borrador' and updated_at = :'ve0'::timestamptz returning 1)
+  select count(*) as n2 from u \gset
+select lb_assert(:n2 = 0, 'un segundo envío (o una edición) que leyó la versión anterior NO obtiene la reserva');
+select lb_assert(lb_err(format('select public.hostal_quote_issue_link(%s, %L, %L, %L, now()+interval ''30 days'', null, %L::timestamptz)', lb_get('qe'), lb_h('te0'), lb_h('v'), lb_h('x'), :'ve0')) like 'P0001:VERSION_CAMBIADA%', 'no se emite enlace para una versión que ya cambió');
+select lb_set('te1', public.hostal_quote_issue_link(lb_get('qe'), lb_h('te1'), lb_h('ve'), lb_h('x'), now() + interval '30 days', null, :'ve1'::timestamptz));
+select lb_assert(lb_err(format('select public.hostal_quote_issue_link(%s, %L, %L, %L, now()+interval ''30 days'')', lb_get('qe'), lb_h('te2'), lb_h('ve'), lb_h('x'))) like 'P0001:ENVIO_EN_CURSO%', 'con un envío en curso no se emite otro enlace (no hay correos duplicados)');
+select lb_assert(lb_err(format('update public.hostal_quotes set total = 5 where id = %s', lb_get('qe'))) like 'P0001:ENVIO_EN_CURSO%', 'un borrador cuyo envío está en curso no puede cambiar sus condiciones, ni siquiera con la versión vigente');
+select lb_assert(lb_err(format('update public.hostal_quotes set validity_days = 99, valid_until = current_date + 99 where id = %s', lb_get('qe'))) like 'P0001:ENVIO_EN_CURSO%', '...ni su vigencia');
+select lb_assert(lb_err(format('update public.hostal_quotes set contact_email = %L where id = %s', 'otro@example.invalid', lb_get('qe'))) like 'P0001:ENVIO_EN_CURSO%', '...ni su destinatario');
+select lb_assert(lb_err(format('delete from public.hostal_quotes where id = %s', lb_get('qe'))) like 'P0001:ENVIO_EN_CURSO%', '...ni se elimina');
+select lb_assert(lb_err(format('update public.hostal_quotes set notes = %L where id = %s', 'nota interna', lb_get('qe'))) = '', 'una nota interna (que no viaja al cliente) sí puede cambiar');
+select updated_at::text as ve1b from public.hostal_quotes where id = lb_get('qe') \gset
+-- confirmación del envío: misma versión, mismo estado
+with u as (update public.hostal_quotes set status = 'enviada', valid_until = current_date + 7, sent_at = now() where id = lb_get('qe') and status = 'borrador' and updated_at = :'ve1b'::timestamptz returning 1)
+  select count(*) as n3 from u \gset
+select lb_assert(:n3 = 1, 'la confirmación del envío (misma versión y estado) se registra');
+select public.hostal_quote_replace_links(lb_get('qe'), lb_get('te1')) as r0 \gset
+select lb_assert(:r0 = 0 and (select confirmed_at is not null from public.hostal_quote_access_tokens where id = lb_get('te1')), 'el enlace del envío confirmado queda confirmado');
+
+-- un enlace REVOCADO (el correo no salió) no bloquea la edición
+select lb_set('qf', lb_quote('borrador'));
+select lb_set('tf', public.hostal_quote_issue_link(lb_get('qf'), lb_h('tf'), lb_h('vf'), lb_h('x'), now() + interval '30 days'));
+select public.hostal_quote_revoke_link(lb_get('tf'));
+select lb_assert(lb_err(format('update public.hostal_quotes set total = 7 where id = %s', lb_get('qf'))) = '', 'tras un envío fallido (enlace revocado) el borrador se puede editar');
+-- un envío abandonado (proceso caído) deja de bloquear a los 10 minutos
+select lb_set('qg', lb_quote('borrador'));
+select lb_set('tg', public.hostal_quote_issue_link(lb_get('qg'), lb_h('tg'), lb_h('vg'), lb_h('x'), now() + interval '30 days'));
+reset role;
+update public.hostal_quote_access_tokens set created_at = now() - interval '11 minutes' where id = lb_get('tg');
+set role service_role;
+select lb_assert(lb_err(format('update public.hostal_quotes set total = 8 where id = %s', lb_get('qg'))) = '', 'un envío «en curso» de hace más de 10 minutos ya no bloquea (no queda bloqueada para siempre)');
+
+-- REENVÍO de una enviada: mismas garantías; y la respuesta del cliente gana si llega antes de la confirmación
+select updated_at::text as ve2 from public.hostal_quotes where id = lb_get('qe') \gset
+with u as (update public.hostal_quotes set updated_at = now() where id = lb_get('qe') and status = 'enviada' and updated_at = :'ve2'::timestamptz returning updated_at::text as v)
+  select max(v) as ve3 from u \gset
+select lb_set('te3', public.hostal_quote_issue_link(lb_get('qe'), lb_h('te3'), lb_h('ve'), lb_h('x2'), now() + interval '30 days', null, :'ve3'::timestamptz));
+select lb_assert(lb_err(format('select public.hostal_quote_issue_link(%s, %L, %L, %L, now()+interval ''30 days'')', lb_get('qe'), lb_h('te4'), lb_h('ve'), lb_h('x3'))) like 'P0001:ENVIO_EN_CURSO%', 'dos reenvíos simultáneos (también con otro destinatario): el segundo se detiene antes de enviar');
+select lb_assert((public.hostal_quote_record_decision(lb_h('te1'), lb_h('ve'), 'aceptar'))->>'result' = 'registrada', 'el cliente acepta con el enlace anterior mientras el reenvío está en curso');
+with u as (update public.hostal_quotes set sent_at = now(), contact_email = 'otro@example.invalid' where id = lb_get('qe') and status = 'enviada' and updated_at = :'ve3'::timestamptz returning 1)
+  select count(*) as n4 from u \gset
+select lb_assert(:n4 = 0, 'la confirmación del reenvío ya no se aplica (el estado y la versión cambiaron): la respuesta del cliente no se pisa');
+select lb_assert((select status from public.hostal_quotes where id = lb_get('qe')) = 'aceptada', '...la cotización sigue aceptada');
 reset role;

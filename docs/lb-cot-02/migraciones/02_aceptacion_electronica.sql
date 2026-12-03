@@ -77,8 +77,10 @@ create table if not exists public.hostal_quote_access_tokens (
   revoked_at     timestamptz,
   revoke_reason  text,
   used_at        timestamptz,
-  created_by_ref text
+  created_by_ref text,
+  confirmed_at   timestamptz                                                      -- el envío se confirmó (correo aceptado por el proveedor y registrado)
 );
+alter table public.hostal_quote_access_tokens add column if not exists confirmed_at timestamptz;
 create index if not exists hostal_quote_tokens_quote_idx on public.hostal_quote_access_tokens(quote_id);
 
 -- 4) Privilegios: nada para clientes; el servidor solo lee/inserta lo imprescindible ---------------------------------
@@ -104,11 +106,28 @@ begin
 
   if tg_op = 'DELETE' then
     if old.status <> 'borrador' then raise exception 'ESTADO_INVALIDO: solo se eliminan borradores' using errcode = 'P0001'; end if;
+    if exists (select 1 from public.hostal_quote_access_tokens t where t.quote_id = old.id and t.revoked_at is null and t.confirmed_at is null and t.created_at > now() - interval '10 minutes') then
+      raise exception 'ENVIO_EN_CURSO: el borrador se está enviando; no se elimina' using errcode = 'P0001';
+    end if;
     return old;
   end if;
 
   -- UPDATE ------------------------------------------------------------------
   if new.id <> old.id or new.number <> old.number then raise exception 'ID_INMUTABLE' using errcode = 'P0001'; end if;
+
+  -- ENVÍO EN CURSO: mientras un envío tiene su enlace emitido y sin confirmar (la aplicación está esperando al proveedor de
+  -- correo), un borrador no puede cambiar sus condiciones: lo enviado debe coincidir EXACTAMENTE con la versión registrada.
+  -- El bloqueo caduca a los 10 minutos (un proceso caído no deja la cotización bloqueada para siempre; su enlace, ligado a la
+  -- versión anterior, deja de servir si el contenido cambia).
+  if old.status = 'borrador' and new.status = old.status
+     and (new.company_id, new.company_name, new.company_rut, new.contact_name, new.contact_email, new.check_in, new.check_out, new.lines, new.discount_type,
+          new.discount_value, new.discount_label, new.gross, new.discount, new.net, new.iva, new.total, new.validity_days, new.valid_until, new.conditions)
+        is distinct from
+         (old.company_id, old.company_name, old.company_rut, old.contact_name, old.contact_email, old.check_in, old.check_out, old.lines, old.discount_type,
+          old.discount_value, old.discount_label, old.gross, old.discount, old.net, old.iva, old.total, old.validity_days, old.valid_until, old.conditions)
+     and exists (select 1 from public.hostal_quote_access_tokens t where t.quote_id = old.id and t.revoked_at is null and t.confirmed_at is null and t.created_at > now() - interval '10 minutes') then
+    raise exception 'ENVIO_EN_CURSO: la cotización se está enviando; no se puede editar hasta que termine' using errcode = 'P0001';
+  end if;
 
   if new.status <> old.status then
     if not ((old.status = 'borrador' and new.status = 'enviada')
@@ -162,6 +181,9 @@ begin
       raise exception 'CONVERSION_INVALIDA: % -> %', old.conversion_status, new.conversion_status using errcode = 'P0001';
     end if;
   end if;
+  -- Marca de versión: cada escritura la renueva (la base, no el reloj de la aplicación). Las comprobaciones optimistas del envío
+  -- y la edición comparan contra ella, de modo que dos escrituras sobre la misma versión nunca pasan ambas.
+  new.updated_at := clock_timestamp();
   return new;
 end $$;
 drop trigger if exists hostal_quotes_guard_trg on public.hostal_quotes;
@@ -195,14 +217,25 @@ create trigger hostal_quotes_log_decision_trg after update of status on public.h
 
 -- 6) RPC (solo service_role) ----------------------------------------------------------------------------------------
 -- Emite un enlace: devuelve el id del registro. Solo para borrador o enviada vigente.
+-- (la firma ganó un parámetro: se elimina la anterior para no dejar dos sobrecargas)
+drop function if exists public.hostal_quote_issue_link(bigint,text,text,text,timestamptz,text);
 create or replace function public.hostal_quote_issue_link(
-  p_quote_id bigint, p_token_hash text, p_version_hash text, p_recipient_hash text, p_expires_at timestamptz, p_actor_ref text default null
+  p_quote_id bigint, p_token_hash text, p_version_hash text, p_recipient_hash text, p_expires_at timestamptz, p_actor_ref text default null,
+  p_expected_updated_at timestamptz default null
 ) returns bigint language plpgsql security definer set search_path = public, pg_temp as $$
 declare q public.hostal_quotes%rowtype; v_id bigint; v_today date := (now() at time zone 'America/Santiago')::date;
 begin
   select * into q from public.hostal_quotes where id = p_quote_id for update;
   if not found then raise exception 'COTIZACION_NO_ENCONTRADA' using errcode = 'P0001'; end if;
   if q.status not in ('borrador','enviada') then raise exception 'ESTADO_INVALIDO: no se emiten enlaces para una cotización %', q.status using errcode = 'P0001'; end if;
+  -- El enlace se liga a LA VERSIÓN que el envío leyó y reservó: si la fila cambió desde entonces (edición, otro envío, respuesta), no se emite.
+  if p_expected_updated_at is not null and q.updated_at is distinct from p_expected_updated_at then
+    raise exception 'VERSION_CAMBIADA: la cotización cambió desde que se preparó el envío' using errcode = 'P0001';
+  end if;
+  -- Un solo envío a la vez: mientras otro tiene su enlace sin confirmar, este se detiene ANTES de que salga un correo.
+  if exists (select 1 from public.hostal_quote_access_tokens t where t.quote_id = p_quote_id and t.revoked_at is null and t.confirmed_at is null and t.created_at > now() - interval '10 minutes') then
+    raise exception 'ENVIO_EN_CURSO: ya hay un envío de esta cotización en curso' using errcode = 'P0001';
+  end if;
   if q.status = 'enviada' and q.valid_until is not null and v_today > q.valid_until then raise exception 'COTIZACION_VENCIDA' using errcode = 'P0001'; end if;
   if q.check_in < v_today then raise exception 'ESTADIA_PASADA' using errcode = 'P0001'; end if;
   if p_expires_at <= now() then raise exception 'VENCIMIENTO_INVALIDO' using errcode = 'P0001'; end if;
@@ -217,6 +250,10 @@ returns integer language plpgsql security definer set search_path = public, pg_t
 declare n integer;
 begin
   perform 1 from public.hostal_quotes where id = p_quote_id for update;
+  -- El enlace conservado es el del envío confirmado: deja de estar «en curso».
+  if p_keep is not null then
+    update public.hostal_quote_access_tokens set confirmed_at = coalesce(confirmed_at, now()) where id = p_keep and quote_id = p_quote_id;
+  end if;
   update public.hostal_quote_access_tokens set revoked_at = now(), revoke_reason = left(coalesce(p_reason,'reemplazado'), 80)
    where quote_id = p_quote_id and revoked_at is null and (p_keep is null or id <> p_keep);
   get diagnostics n = row_count;
@@ -323,12 +360,12 @@ revoke all on function public.hostal_quote_notification_claim(bigint,text) from 
 revoke all on function public.hostal_quote_notification_result(bigint,text,text,text,text) from public, anon, authenticated;
 grant execute on function public.hostal_quote_notification_claim(bigint,text) to service_role;
 grant execute on function public.hostal_quote_notification_result(bigint,text,text,text,text) to service_role;
-revoke all on function public.hostal_quote_issue_link(bigint,text,text,text,timestamptz,text) from public, anon, authenticated;
+revoke all on function public.hostal_quote_issue_link(bigint,text,text,text,timestamptz,text,timestamptz) from public, anon, authenticated;
 revoke all on function public.hostal_quote_replace_links(bigint,bigint,text)                  from public, anon, authenticated;
 revoke all on function public.hostal_quote_revoke_link(bigint,text)                           from public, anon, authenticated;
 revoke all on function public.hostal_quote_record_decision(text,text,text,text,jsonb,timestamptz) from public, anon, authenticated;
 revoke all on function public.hostal_quote_set_status_manual(bigint,text,text)                from public, anon, authenticated;
-grant execute on function public.hostal_quote_issue_link(bigint,text,text,text,timestamptz,text) to service_role;
+grant execute on function public.hostal_quote_issue_link(bigint,text,text,text,timestamptz,text,timestamptz) to service_role;
 grant execute on function public.hostal_quote_replace_links(bigint,bigint,text)                  to service_role;
 grant execute on function public.hostal_quote_revoke_link(bigint,text)                           to service_role;
 grant execute on function public.hostal_quote_record_decision(text,text,text,text,jsonb,timestamptz) to service_role;
@@ -338,7 +375,7 @@ commit;
 
 -- ROLLBACK (solo en una base donde aún no haya datos de respuesta que conservar):
 --   drop trigger hostal_quotes_log_decision_trg on public.hostal_quotes; drop trigger hostal_quotes_guard_trg on public.hostal_quotes;
---   drop function hostal_quotes_log_decision(), hostal_quotes_guard(), hostal_quote_issue_link(bigint,text,text,text,timestamptz,text),
+--   drop function hostal_quotes_log_decision(), hostal_quotes_guard(), hostal_quote_issue_link(bigint,text,text,text,timestamptz,text,timestamptz),
 --     hostal_quote_replace_links(bigint,bigint,text), hostal_quote_revoke_link(bigint,text), hostal_quote_record_decision(text,text,text,text,jsonb,timestamptz),
 --     hostal_quote_set_status_manual(bigint,text,text), hostal_quote_events_append_only(), hostal_quote_notification_claim(bigint,text), hostal_quote_notification_result(bigint,text,text,text,text);
 --   drop table hostal_quote_access_tokens, hostal_quote_events;

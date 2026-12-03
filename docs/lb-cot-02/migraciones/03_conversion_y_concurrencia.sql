@@ -131,7 +131,7 @@ declare
   v_sum_total numeric; v_sum_net numeric; v_expected_nights int; v_plan_nights int;
   v_conflicts jsonb := '[]'::jsonb; v_ids jsonb := '[]'::jsonb; v_done jsonb := '[]'::jsonb;
   v_ignored constant text[] := array['cancelled','cancelada','rechazada','checked_out','salida'];
-  v_in date; v_out date; v_adults int; v_children int; v_found bigint[];
+  v_in date; v_out date; v_adults int; v_children int; v_found bigint[]; v_comp jsonb; cc jsonb;
 begin
   if p_initial_status not in ('pending','confirmed') then raise exception 'ESTADO_INICIAL_INVALIDO' using errcode = 'P0001'; end if;
   if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'PLAN_VACIO' using errcode = 'P0001'; end if;
@@ -163,7 +163,6 @@ begin
                                                 else coalesce((l->>'nights')::int, q.check_out - q.check_in) end), 0)
     into v_expected_nights from jsonb_array_elements(q.lines) l;
   if v_plan_nights <> v_expected_nights then raise exception 'NOCHES_NO_CUADRAN: plan % vs cotización %', v_plan_nights, v_expected_nights using errcode = 'P0001'; end if;
-
   -- Validación por ítem + detección de conflictos (sin escribir reservas todavía)
   for it in select * from jsonb_array_elements(p_items) loop
     v_in := (it->>'check_in')::date; v_out := (it->>'check_out')::date;
@@ -175,7 +174,28 @@ begin
     if not found then raise exception 'HUESPED_INVALIDO: %', it->>'key' using errcode = 'P0001'; end if;
     select * into v_room from public.hostal_rooms r where r.id = (it->>'room_id')::bigint and r.is_archived = false and r.status not in ('archivada','fuera_servicio','mantenimiento');
     if not found then raise exception 'HABITACION_INVALIDA: %', it->>'key' using errcode = 'P0001'; end if;
-    if v_room.capacity_adults + v_room.capacity_children < v_adults + v_children then raise exception 'CAPACIDAD_EXCEDIDA: %', it->>'key' using errcode = 'P0001'; end if;
+    -- Modelo de la habitación: capacidad de adultos y de niños por separado (los niños no ocupan plazas de adulto).
+    if v_room.capacity_adults < v_adults or v_room.capacity_children < v_children then raise exception 'CAPACIDAD_EXCEDIDA: %', it->>'key' using errcode = 'P0001'; end if;
+
+    -- Acompañantes (modelo existente: companions_json = [{name, document, guest_id?}]). Titular = guest_id; deben identificarse
+    -- EXACTAMENTE adults - 1 acompañantes. No se crean huéspedes ni se vincula por nombre: guest_id solo si recepción lo eligió.
+    v_comp := coalesce(it->'companions', '[]'::jsonb);
+    if jsonb_typeof(v_comp) <> 'array' then raise exception 'ACOMPANANTES_INVALIDOS: %', it->>'key' using errcode = 'P0001'; end if;
+    if jsonb_array_length(v_comp) <> v_adults - 1 then
+      raise exception 'ACOMPANANTES_INCOMPLETOS: % requiere % acompañante(s) identificado(s) y trae %', it->>'key', v_adults - 1, jsonb_array_length(v_comp) using errcode = 'P0001';
+    end if;
+    for cc in select * from jsonb_array_elements(v_comp) loop
+      if jsonb_typeof(cc) <> 'object' or coalesce(btrim(cc->>'name'), '') = '' then raise exception 'ACOMPANANTE_SIN_NOMBRE: %', it->>'key' using errcode = 'P0001'; end if;
+      if nullif(cc->>'guest_id', '') is not null then
+        if (cc->>'guest_id')::bigint = (it->>'guest_id')::bigint then raise exception 'ACOMPANANTE_ES_TITULAR: %', it->>'key' using errcode = 'P0001'; end if;
+        perform 1 from public.hostal_guests g where g.id = (cc->>'guest_id')::bigint and g.is_active;
+        if not found then raise exception 'HUESPED_INVALIDO: acompañante de %', it->>'key' using errcode = 'P0001'; end if;
+      end if;
+    end loop;
+    if (select count(*) from jsonb_array_elements(v_comp) c where nullif(c->>'guest_id','') is not null)
+       <> (select count(distinct c->>'guest_id') from jsonb_array_elements(v_comp) c where nullif(c->>'guest_id','') is not null) then
+      raise exception 'ACOMPANANTE_REPETIDO: %', it->>'key' using errcode = 'P0001';
+    end if;
 
     select array_agg(x.id) into v_found from public.hostal_reservations x
      where x.room_id = v_room.id and x.fulfillment_type = 'INTERNAL'
@@ -186,6 +206,27 @@ begin
       v_conflicts := v_conflicts || jsonb_build_object('key', it->>'key', 'room_id', v_room.id, 'with', to_jsonb(v_found));
     end if;
   end loop;
+  -- Las NOCHES contratadas, una por una: para cada fecha, las habitaciones-noche cotizadas deben ser exactamente las del plan.
+  -- (Igual cantidad total de noches no basta: el plan podría cubrir otras fechas.) Líneas antiguas sin «dates» usan el rango entrada–salida.
+  if exists (
+    with exp as (
+      select d, sum(rooms)::int as n from (
+        select (l->>'rooms')::int as rooms, s.d
+          from jsonb_array_elements(q.lines) l
+          cross join lateral (
+            select x::date as d from jsonb_array_elements_text(l->'dates') x where coalesce(jsonb_typeof(l->'dates') = 'array' and jsonb_array_length(l->'dates') > 0, false)
+            union
+            select g::date from generate_series(q.check_in, q.check_out - 1, interval '1 day') g
+             where not coalesce(jsonb_typeof(l->'dates') = 'array' and jsonb_array_length(l->'dates') > 0, false)
+          ) s) t group by d),
+    got as (
+      select g::date as d, count(*)::int as n from jsonb_array_elements(p_items) e
+        cross join lateral generate_series((e->>'check_in')::date, (e->>'check_out')::date - 1, interval '1 day') g group by g::date)
+    select 1 from exp full join got using (d) where coalesce(exp.n, 0) <> coalesce(got.n, 0)
+  ) then
+    raise exception 'NOCHES_DISTINTAS: el plan no cubre exactamente las noches contratadas en cada fecha' using errcode = 'P0001';
+  end if;
+
   -- Solapes DENTRO del plan (dos ítems en la misma habitación y fechas cruzadas)
   for it in
     select jsonb_build_object('key', a->>'key', 'room_id', (a->>'room_id')::bigint, 'with', jsonb_build_array(b->>'key'))
@@ -207,12 +248,15 @@ begin
     v_i := v_i + 1;
     insert into public.hostal_reservations
       (code, status, source, source_reference, channel_note, check_in, check_out, nights, adults, children, room_id, guest_id,
-       company_id, company_name_snapshot, total_price, notes, fulfillment_type, quote_id, quote_item_key)
+       company_id, company_name_snapshot, total_price, notes, fulfillment_type, quote_id, quote_item_key, companions_json)
     values
       ('COT' || lpad(q.number::text, 4, '0') || '-' || lpad(v_i::text, 2, '0'), p_initial_status, 'cotizacion', 'COT-' || lpad(q.number::text, 4, '0'),
        'Generada desde cotización aceptada', (it->>'check_in')::date, (it->>'check_out')::date, (it->>'check_out')::date - (it->>'check_in')::date,
        (it->>'adults')::int, coalesce((it->>'children')::int, 0), (it->>'room_id')::bigint, (it->>'guest_id')::bigint,
-       q.company_id, case when q.company_id is not null then q.company_name end, (it->>'total')::numeric, left(it->>'label', 300), 'INTERNAL', q.id, it->>'key')
+       q.company_id, case when q.company_id is not null then q.company_name end, (it->>'total')::numeric, left(it->>'label', 300), 'INTERNAL', q.id, it->>'key',
+       coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('name', left(btrim(c->>'name'), 120), 'document', left(coalesce(btrim(c->>'document'), ''), 40),
+                                                                       'guest_id', nullif(c->>'guest_id', '')::bigint)) order by ord)
+                   from jsonb_array_elements(it->'companions') with ordinality as t(c, ord)), '[]'::jsonb))
     returning id into v_id;
     v_ids  := v_ids  || to_jsonb(v_id);
     v_done := v_done || jsonb_build_object('key', it->>'key', 'reservation_id', v_id, 'net', (it->>'net')::numeric, 'total', (it->>'total')::numeric);

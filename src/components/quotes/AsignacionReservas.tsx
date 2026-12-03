@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Search, ShieldAlert, Sparkles, UserPlus } from "lucide-react";
 import type { AssignmentView, ConvertOutcome, GuestInfo } from "@/lib/quotes/conversionService";
 import { suggestRooms } from "@/lib/quotes/conversionService";
-import type { Assignments } from "@/lib/quotes/conversion";
+import type { Assignments, CompanionInput } from "@/lib/quotes/conversion";
 
 export type AssignmentApi = {
     load(assignments: Assignments): Promise<AssignmentView>;
@@ -99,7 +99,7 @@ export default function AsignacionReservas({ api, onDone }: { api: AssignmentApi
     }, [api]);
     useEffect(() => { void load({}); }, [load]);
 
-    const set = (key: string, patch: { guest_id?: number | null; room_id?: number | null }) => {
+    const set = (key: string, patch: { guest_id?: number | null; room_id?: number | null; companions?: CompanionInput[] }) => {
         const next = { ...asg, [key]: { ...(asg[key] ?? {}), ...patch } };
         setAsg(next); setOutcome(null); void load(next);
     };
@@ -170,8 +170,29 @@ export default function AsignacionReservas({ api, onDone }: { api: AssignmentApi
                                     <label className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-2"><input type="checkbox" checked={!!confirmEq[it.key]} onChange={(e) => setConfirmEq((c) => ({ ...c, [it.key]: e.target.checked }))} className="mt-0.5" />
                                         <span>Confirmo que esta habitación (otro tipo) es equivalente a «{it.occupancy}» para esta cotización. Queda anotado en la reserva.</span></label>
                                 )}
+                                {it.adults > 1 && (() => {
+                                    const comps: CompanionInput[] = asg[it.key]?.companions ?? it.companions ?? [];
+                                    const slots = Array.from({ length: it.adults - 1 }, (_, i) => comps[i] ?? {});
+                                    const update = (i: number, c: CompanionInput) => set(it.key, { companions: slots.map((s, j) => (j === i ? c : s)) });
+                                    return (
+                                        <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2" aria-label={`Acompañantes ${it.key}`}>
+                                            <p className="text-xs font-medium text-slate-700">Acompañantes ({it.adults - 1}) — la reserva lleva al titular y a {it.adults - 1} acompañante(s) identificado(s)</p>
+                                            {slots.map((c, i) => (
+                                                <div key={i} className="grid md:grid-cols-[1fr_160px_auto] gap-2 items-center">
+                                                    {c.guest_id ? <div className="md:col-span-2 text-sm rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2"><strong>{names[c.guest_id] ?? view.guests.find((g) => g.id === c.guest_id)?.full_name ?? `Huésped #${c.guest_id}`}</strong> <span className="text-xs text-slate-500">(huésped existente, vinculado por usted)</span></div> : (<>
+                                                        <input defaultValue={c.name ?? ""} onBlur={(e) => update(i, { ...c, name: e.target.value })} placeholder={`Nombre del acompañante ${i + 1} *`} aria-label={`Nombre del acompañante ${i + 1}`} className="px-2 py-2 border border-slate-300 rounded-md text-sm" />
+                                                        <input defaultValue={c.document ?? ""} onBlur={(e) => update(i, { ...c, document: e.target.value })} placeholder="Documento (opcional)" aria-label={`Documento del acompañante ${i + 1}`} className="px-2 py-2 border border-slate-300 rounded-md text-sm" />
+                                                    </>)}
+                                                    {c.guest_id ? <button type="button" onClick={() => update(i, {})} className="text-xs text-slate-500 underline">Quitar vínculo</button>
+                                                        : <GuestPicker api={api} value={null} name={null} onPick={(g) => { setNames((n) => ({ ...n, [g.id]: g.full_name })); update(i, { guest_id: g.id, name: g.full_name, document: g.document_number ?? "" }); }} onClear={() => undefined} />}
+                                                </div>
+                                            ))}
+                                            <p className="text-[11px] text-slate-500">Se vincula a un huésped existente solo si usted lo elige; el nombre escrito a mano NO se busca ni se vincula solo.{it.companions_missing > 0 && <strong className="text-amber-800"> Falta identificar {it.companions_missing} acompañante(s).</strong>}</p>
+                                        </div>
+                                    );
+                                })()}
                                 {conflict && <p className="text-sm text-red-700 flex items-center gap-2"><AlertTriangle size={15} /> La habitación está ocupada en este tramo (reserva #{conflict.with.join(", #")}). Elige otra antes de generar.</p>}
-                                {it.issues.length > 0 && !conflict && <p className="text-xs text-slate-500">Falta: {[it.issues.includes("falta_huesped") && "huésped", it.issues.includes("falta_habitacion") && "habitación", it.issues.includes("solape_en_plan") && "(habitación repetida en fechas cruzadas)"].filter(Boolean).join(" y ")}.</p>}
+                                {it.issues.length > 0 && !conflict && <p className="text-xs text-slate-500">Falta: {[it.issues.includes("falta_huesped") && "huésped", it.issues.includes("falta_habitacion") && "habitación", it.issues.includes("falta_acompanante") && `${it.companions_missing} acompañante(s)`, it.issues.includes("acompanantes_de_mas") && "(hay más acompañantes que adultos)", it.issues.includes("acompanante_repetido") && "(acompañante repetido o igual al titular)", it.issues.includes("solape_en_plan") && "(habitación repetida en fechas cruzadas)"].filter(Boolean).join(" y ")}.</p>}
                             </section>
                         );
                     })}
@@ -220,7 +241,7 @@ function Outcome({ o }: { o: ConvertOutcome }) {
         case "generadas": return box("bg-emerald-50 border-emerald-200 text-emerald-900", "Reservas generadas", `Se crearon ${o.reservation_ids.length} reserva(s) pendientes vinculadas a la cotización. Aún no hay pagos registrados.`);
         case "ya_generadas": return box("bg-slate-50 border-slate-200 text-slate-800", "Ya estaban generadas", `La cotización ya tenía ${o.reservation_ids.length} reserva(s); no se creó nada nuevo.`);
         case "conflicto": return box("bg-red-50 border-red-200 text-red-900", "Conflicto de disponibilidad", "No se creó NINGUNA reserva. Elige otras habitaciones para los tramos marcados y reintenta.");
-        case "incompleto": return box("bg-amber-50 border-amber-200 text-amber-900", "Faltan datos", "Cada reserva necesita un huésped existente y una habitación. No se creó nada.");
+        case "incompleto": return box("bg-amber-50 border-amber-200 text-amber-900", "Faltan datos", "Cada reserva necesita un titular (huésped existente), sus acompañantes identificados y una habitación. No se creó nada.");
         default: return box("bg-red-50 border-red-200 text-red-900", "No se generaron reservas", o.error);
     }
 }

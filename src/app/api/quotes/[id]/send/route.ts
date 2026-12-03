@@ -16,7 +16,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         const r = await sendQuote(sendDeps(), Number((await params).id), {
             toEmail: typeof body?.email === "string" ? body.email : undefined,
         });
-        return NextResponse.json({ ok: true, simulated: r.simulated, data: r.quote });
+        return NextResponse.json({ ok: true, simulated: r.simulated, data: r.quote, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
     } catch (e: any) {
         return NextResponse.json({ ok: false, error: e.message }, { status: 400 });
     }

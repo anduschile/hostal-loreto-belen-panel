@@ -52,8 +52,25 @@ export type ConversionQuote = {
     notes?: string | null;
 };
 
+/**
+ * Acompañante tal como lo modela el sistema de reservas (companions_json = [{ name, document, guest_id? }]): `name` obligatorio
+ * (salvo que se vincule un huésped existente, de cuyo registro se toma), `document` opcional, `guest_id` solo si recepción lo
+ * vincula EXPLÍCITAMENTE. Nunca se crean huéspedes ni se vincula por coincidencia de nombre.
+ */
+export type CompanionInput = { name?: string | null; document?: string | null; guest_id?: number | null };
+export type PlanCompanion = { name: string; document: string; guest_id: number | null };
 /** Asignación explícita aportada por recepción. Ningún dato se infiere por nombre. */
-export type Assignment = { guest_id?: number | null; room_id?: number | null };
+export type Assignment = { guest_id?: number | null; room_id?: number | null; companions?: CompanionInput[] | null };
+
+const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+/** Normaliza acompañantes: descarta filas vacías (sin nombre ni huésped vinculado). */
+export function normalizeCompanions(raw: unknown): PlanCompanion[] {
+    if (!Array.isArray(raw)) return [];
+    return raw.map((c: any) => ({
+        name: clean(c?.name, 120), document: clean(c?.document, 40),
+        guest_id: Number.isInteger(c?.guest_id) && c.guest_id > 0 ? (c.guest_id as number) : null,
+    })).filter((c) => c.name !== "" || c.guest_id !== null);
+}
 /**
  * Clave `L{línea}-R{habitación}` (aplica a todos los tramos de esa habitación) o `L{línea}-R{habitación}-S{tramo}`
  * (solo ese tramo; sus campos pisan a los de la habitación). Índices desde 0.
@@ -62,7 +79,8 @@ export type Assignments = Record<string, Assignment>;
 
 export type Segment = { check_in: string; check_out: string; nights: number; dates: string[] };
 
-export type PlanBlocker = "no_aceptada" | "falta_huesped" | "falta_habitacion" | "solape_en_plan" | "sin_noches" | "monto_no_cuadra";
+export type PlanBlocker = "no_aceptada" | "falta_huesped" | "falta_habitacion" | "solape_en_plan" | "sin_noches" | "monto_no_cuadra"
+    | "falta_acompanante" | "acompanantes_de_mas" | "acompanante_repetido";
 export type PlanItemIssue = Exclude<PlanBlocker, "no_aceptada" | "monto_no_cuadra">;
 
 export type PlanItem = {
@@ -81,6 +99,10 @@ export type PlanItem = {
     adults: number;
     guest_id: number | null;
     room_id: number | null;
+    /** Acompañantes explícitos (titular = guest_id). Deben ser exactamente adults − 1. */
+    companions: PlanCompanion[];
+    /** Acompañantes que faltan por identificar (0 si está completo). */
+    companions_missing: number;
     company_id: number | null;
     company_name: string;
     price_net: number;
@@ -203,8 +225,15 @@ export function buildReservationPlan(quote: ConversionQuote, opts: BuildPlanOpti
                 const guest_id = a.guest_id != null && Number.isInteger(a.guest_id) && a.guest_id > 0 ? a.guest_id : null;
                 const room_id = a.room_id != null && Number.isInteger(a.room_id) && a.room_id > 0 ? a.room_id : null;
                 const issues: PlanItemIssue[] = [];
+                const adults = adultsFor(line.occupancy, passengers[ri]);
+                const companions = normalizeCompanions(a.companions);
+                const needed = Math.max(adults - 1, 0);
                 if (guest_id === null) issues.push("falta_huesped");
                 if (room_id === null) issues.push("falta_habitacion");
+                if (companions.length < needed) issues.push("falta_acompanante");
+                if (companions.length > needed) issues.push("acompanantes_de_mas");
+                const ids = companions.map((c) => c.guest_id).filter((x): x is number => x !== null);
+                if (ids.some((x) => x === guest_id) || new Set(ids).size !== ids.length) issues.push("acompanante_repetido"); // el titular no es acompañante; nadie dos veces
                 issues.forEach((i) => blockers.add(i));
                 drafts.push({
                     key: `L${li}-R${ri}-S${si}`,
@@ -218,9 +247,11 @@ export function buildReservationPlan(quote: ConversionQuote, opts: BuildPlanOpti
                     nights: seg.nights,
                     dates: seg.dates,
                     passenger_label: passengers[ri] ?? "",
-                    adults: adultsFor(line.occupancy, passengers[ri]),
+                    adults,
                     guest_id,
                     room_id,
+                    companions,
+                    companions_missing: Math.max(needed - companions.length, 0),
                     company_id: quote.company_id,
                     company_name: quote.company_name,
                     issues,

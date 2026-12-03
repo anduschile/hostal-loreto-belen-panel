@@ -20,7 +20,8 @@ function quote(over: Partial<QuoteRow> = {}): QuoteRow {
         conversion_status: "pendiente_asignacion", accepted_via: "cliente", ...over,
     } as QuoteRow;
 }
-const A = { "L0-R0": { guest_id: 10, room_id: 1 }, "L0-R1": { guest_id: 11, room_id: 2 } };
+const C1 = [{ name: "Acompañante Ficticio" }]; // el segundo pasajero de una doble debe estar identificado
+const A = { "L0-R0": { guest_id: 10, room_id: 1, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 } };
 const NOW = new Date("2027-02-15T12:00:00Z");
 const gw = (q = quote(), reservations: any[] = []) => createMemoryGateway({ quotes: [q], rooms: ROOMS, guests: GUESTS, reservations }, () => NOW);
 
@@ -55,13 +56,13 @@ test("conversión repetida en paralelo: una genera, la otra «ya generadas»; si
 
 test("el navegador no impone montos: lo enviado en asignaciones se rechaza y los importes salen de la cotización guardada", async () => {
     const g = gw();
-    const r = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, total: 1 }, "L0-R1": { guest_id: 11, room_id: 2 } } });
+    const r = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, total: 1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 } } });
     assert.equal(r.result, "invalido"); assert.equal(g.reservations.length, 0);
 });
 
 test("incompleto: sin huésped o sin habitación el plan no está listo y no se crea nada (nunca se inventan datos)", async () => {
     const g = gw();
-    const r: any = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1 } } });
+    const r: any = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, companions: C1 } } });
     assert.equal(r.result, "incompleto"); assert.ok(r.blockers.includes("falta_huesped") || r.blockers.includes("falta_habitacion"));
     assert.equal(g.reservations.length, 0); assert.equal(g.quotes.get(1)!.conversion_status, "pendiente_asignacion");
 });
@@ -69,17 +70,17 @@ test("incompleto: sin huésped o sin habitación el plan no está listo y no se 
 test("huésped inexistente o inactivo, habitación fuera de servicio o sin capacidad => rechazado sin efectos", async () => {
     const g = gw();
     for (const [a, re] of [
-        [{ "L0-R0": { guest_id: 12, room_id: 1 }, "L0-R1": { guest_id: 11, room_id: 2 } }, /inexistente o inactivo/],
-        [{ "L0-R0": { guest_id: 999, room_id: 1 }, "L0-R1": { guest_id: 11, room_id: 2 } }, /inexistente o inactivo/],
-        [{ "L0-R0": { guest_id: 10, room_id: 3 }, "L0-R1": { guest_id: 11, room_id: 2 } }, /no disponible para el servicio/],
-        [{ "L0-R0": { guest_id: 10, room_id: 999 }, "L0-R1": { guest_id: 11, room_id: 2 } }, /no disponible para el servicio/],
+        [{ "L0-R0": { guest_id: 12, room_id: 1, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 } }, /inexistente o inactivo/],
+        [{ "L0-R0": { guest_id: 999, room_id: 1, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 } }, /inexistente o inactivo/],
+        [{ "L0-R0": { guest_id: 10, room_id: 3, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 } }, /no disponible para el servicio/],
+        [{ "L0-R0": { guest_id: 10, room_id: 999, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 } }, /no disponible para el servicio/],
     ] as const) {
         const r: any = await convertQuote(g, { quoteId: 1, assignments: a as any });
         assert.equal(r.result, "invalido"); assert.match(r.error, re);
     }
     // cuádruple cotizada con 4 ocupantes en una habitación de 2: sin capacidad
     const g2 = createMemoryGateway({ quotes: [quote({ lines: [{ occupancy: "cuadruple", rooms: 1, nights: 3, dates: ["2027-03-01", "2027-03-02", "2027-03-03"], rate_override: 100000 }], gross: 300000, net: 300000, iva: 57000, total: 357000 })], rooms: ROOMS, guests: GUESTS });
-    const r2: any = await convertQuote(g2, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1 } } });
+    const r2: any = await convertQuote(g2, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, companions: [{ name: "A" }, { name: "B" }, { name: "C" }] } } });
     assert.equal(r2.result, "invalido"); assert.match(r2.error, /capacidad/);
     assert.equal(g.reservations.length + g2.reservations.length, 0);
 });
@@ -120,7 +121,7 @@ test("reservas canceladas, holds vencidos y salida == entrada no generan conflic
         { id: 903, code: "C", status: "confirmed", room_id: 1, check_in: "2027-02-27", check_out: "2027-03-01", fulfillment_type: "INTERNAL" },
     ];
     assert.equal((await convertQuote(gw(quote(), prior), { quoteId: 1, assignments: A }, { now: NOW })).result, "generadas");
-    const dup: any = await convertQuote(gw(), { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1 }, "L0-R1": { guest_id: 11, room_id: 1 } } }, { now: NOW });
+    const dup: any = await convertQuote(gw(), { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 1, companions: C1 } } }, { now: NOW });
     assert.equal(dup.result, "incompleto"); assert.ok(dup.blockers.includes("solape_en_plan"), "el motor detecta el solape interno antes de llegar a la base");
 });
 
@@ -137,7 +138,7 @@ test("fallo durante la conversión: ninguna reserva parcial y el estado no cambi
 test("fechas discontinuas: dos tramos => dos reservas de la misma habitación; montos y noches reconcilian", async () => {
     const q = quote({ check_in: "2027-03-01", check_out: "2027-03-07", lines: [{ occupancy: "doble", rooms: 1, nights: 4, dates: ["2027-03-01", "2027-03-02", "2027-03-05", "2027-03-06"], rate_override: 100000 }], gross: 400000, net: 400000, iva: 76000, total: 476000 });
     const g = createMemoryGateway({ quotes: [q], rooms: ROOMS, guests: GUESTS });
-    const r = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1 } } }, { now: NOW });
+    const r = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, companions: C1 } } }, { now: NOW });
     assert.equal(r.result, "generadas"); assert.equal(g.reservations.length, 2);
     assert.deepEqual(g.reservations.map((x) => [x.check_in, x.check_out]), [["2027-03-01", "2027-03-03"], ["2027-03-05", "2027-03-07"]]);
     assert.equal(g.reservations.reduce((s, x) => s + (x.total_price ?? 0), 0), 476000);
@@ -146,7 +147,7 @@ test("fechas discontinuas: dos tramos => dos reservas de la misma habitación; m
 test("reconciliación exacta con descuento y redondeo: la suma de las reservas == total aceptado", async () => {
     const q = quote({ lines: [{ occupancy: "doble", rooms: 3, nights: 3, dates: ["2027-03-01", "2027-03-02", "2027-03-03"], rate_override: 33333 }], discount_type: "porcentaje", discount_value: 7, gross: 299997, discount: 20999, net: 278998, iva: 53010, total: 332008 });
     const g = createMemoryGateway({ quotes: [q], rooms: ROOMS, guests: GUESTS });
-    const r: any = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1 }, "L0-R1": { guest_id: 11, room_id: 2 }, "L0-R2": { guest_id: 10, room_id: 6 } } }, { now: NOW, eq: { ...DEFAULT_EQUIVALENCES, doble: ["doble", "matrimonial"] } });
+    const r: any = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0": { guest_id: 10, room_id: 1, companions: C1 }, "L0-R1": { guest_id: 11, room_id: 2, companions: C1 }, "L0-R2": { guest_id: 10, room_id: 6, companions: C1 } } }, { now: NOW, eq: { ...DEFAULT_EQUIVALENCES, doble: ["doble", "matrimonial"] } });
     assert.equal(r.result, "generadas");
     assert.equal(g.reservations.reduce((s, x) => s + (x.total_price ?? 0), 0), 332008);
 });

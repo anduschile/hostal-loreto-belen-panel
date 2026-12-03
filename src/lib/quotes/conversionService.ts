@@ -9,14 +9,14 @@
 //    otro tipo exige confirmación supervisada y queda anotada en la reserva (decisión comercial pendiente, ver docs §9).
 //  · No hay conversión automática: solo se ejecuta por una acción de recepción y con QUOTE_CONVERSION_ENABLED=1.
 
-import { buildReservationPlan, detectPlanConflicts, type Assignments, type PlanBlocker, type PlanItem, type ReservationPlan } from "./conversion";
+import { buildReservationPlan, detectPlanConflicts, type PlanCompanion, type Assignment, type Assignments, type PlanBlocker, type PlanItem, type ReservationPlan } from "./conversion";
 import type { Occupancy } from "./calc";
 import { findOverlaps, type OverlapReservation } from "../reservations/overlap";
 import type { QuoteRow } from "./service";
 
 export type RoomInfo = { id: number; code: string; name: string; room_type: string; capacity_adults: number; capacity_children: number; status: string; is_archived?: boolean };
 export type GuestInfo = { id: number; full_name: string; document_number?: string | null; is_active?: boolean };
-export type ConversionItem = { key: string; room_id: number; guest_id: number; check_in: string; check_out: string; adults: number; children: number; net: number; total: number; label: string };
+export type ConversionItem = { key: string; room_id: number; guest_id: number; check_in: string; check_out: string; adults: number; children: number; net: number; total: number; label: string; companions: PlanCompanion[] };
 export type GenerateResult =
     | { result: "generadas"; reservation_ids: number[] }
     | { result: "ya_generadas"; reservation_ids: number[] }
@@ -42,8 +42,9 @@ const KEY_RE = /^L\d{1,3}-R\d{1,3}(-S\d{1,3})?$/;
 export function roomIsUsable(r: RoomInfo): boolean {
     return !r.is_archived && !OUT_OF_SERVICE.includes(norm(r.status));
 }
+/** Modelo existente de la habitación: capacidad de ADULTOS y de NIÑOS por separado (los niños no ocupan plazas de adulto ni al revés). */
 export function fitsCapacity(r: RoomInfo, adults: number, children = 0): boolean {
-    return r.capacity_adults + r.capacity_children >= adults + children;
+    return r.capacity_adults >= adults && r.capacity_children >= children;
 }
 /** Habitaciones utilizables con capacidad suficiente: `compatible` (tipo equivalente) y `other` (requieren confirmación supervisada). */
 export function roomsForItem(item: Pick<PlanItem, "occupancy" | "adults">, rooms: RoomInfo[], eq: RoomEquivalences = DEFAULT_EQUIVALENCES) {
@@ -61,11 +62,24 @@ export function sanitizeAssignments(raw: unknown): { ok: true; value: Assignment
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
         if (!KEY_RE.test(k)) return { ok: false, error: `Clave de asignación no válida: ${k.slice(0, 20)}` };
         if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "Asignación inválida." };
-        const extra = Object.keys(v).filter((x) => x !== "guest_id" && x !== "room_id");
-        if (extra.length) return { ok: false, error: "Solo se aceptan guest_id y room_id." }; // nada de importes, estados ni ids de reserva
+        const extra = Object.keys(v).filter((x) => x !== "guest_id" && x !== "room_id" && x !== "companions");
+        if (extra.length) return { ok: false, error: "Solo se aceptan guest_id, room_id y companions." }; // nada de importes, estados ni ids de reserva
         const g = posInt((v as any).guest_id), r = posInt((v as any).room_id);
         if (Number.isNaN(g) || Number.isNaN(r)) return { ok: false, error: "guest_id / room_id deben ser enteros positivos." };
-        out[k] = { guest_id: g, room_id: r };
+        const rawC = (v as any).companions;
+        let companions: Assignment["companions"];
+        if (rawC !== undefined && rawC !== null) {
+            if (!Array.isArray(rawC) || rawC.length > 6) return { ok: false, error: "Acompañantes inválidos (máximo 6 por reserva)." };
+            companions = [];
+            for (const c of rawC) {
+                if (!c || typeof c !== "object" || Array.isArray(c) || Object.keys(c).some((x) => x !== "name" && x !== "document" && x !== "guest_id")) return { ok: false, error: "Cada acompañante solo admite name, document y guest_id." };
+                if ((c.name != null && (typeof c.name !== "string" || c.name.length > 120)) || (c.document != null && (typeof c.document !== "string" || c.document.length > 40))) return { ok: false, error: "Nombre o documento de acompañante inválido." };
+                const cg = posInt(c.guest_id);
+                if (Number.isNaN(cg)) return { ok: false, error: "guest_id de acompañante inválido." };
+                companions.push({ name: c.name ?? null, document: c.document ?? null, guest_id: cg });
+            }
+        }
+        out[k] = { guest_id: g, room_id: r, ...(companions ? { companions } : {}) };
     }
     return { ok: true, value: out };
 }
@@ -98,7 +112,7 @@ export async function getAssignmentView(gw: ConversionGateway, quoteId: number, 
     const from = plan.items.map((i) => i.check_in).sort()[0] ?? q.check_in;
     const to = plan.items.map((i) => i.check_out).sort().slice(-1)[0] ?? q.check_out;
     const [rooms, existing] = await Promise.all([gw.listRooms(), gw.listReservations(from, to)]);
-    const guestIds = [...new Set(plan.items.map((i) => i.guest_id).filter((x): x is number => x != null))];
+    const guestIds = [...new Set(plan.items.flatMap((i) => [i.guest_id, ...i.companions.map((c) => c.guest_id)]).filter((x): x is number => x != null))];
     const guests = guestIds.length ? await gw.listGuests(guestIds) : [];
     const conflicts = detectPlanConflicts(plan, existing, opts.now).map((c) => ({ key: c.key, with: c.conflicts.map((x) => x.id) }));
     return {
@@ -144,7 +158,8 @@ export async function convertQuote(
     if (!plan.ready) return { result: "incompleto", blockers: plan.blockers, items: plan.items.filter((i) => i.issues.length).map((i) => ({ key: i.key, issues: i.issues })) };
     if (!plan.reconciles) return { result: "invalido", error: "Los importes no cuadran con la cotización aceptada." };
 
-    const [rooms, guests] = await Promise.all([gw.listRooms(), gw.listGuests([...new Set(plan.items.map((i) => i.guest_id!))])]);
+    const allGuestIds = [...new Set(plan.items.flatMap((i) => [i.guest_id!, ...i.companions.map((c) => c.guest_id)]).filter((x): x is number => x != null))];
+    const [rooms, guests] = await Promise.all([gw.listRooms(), gw.listGuests(allGuestIds)]);
     const roomById = new Map(rooms.map((r) => [r.id, r] as const));
     const guestById = new Map(guests.map((g) => [g.id, g] as const));
     const notes: Record<string, string> = {};
@@ -154,6 +169,12 @@ export async function convertQuote(
         if (!fitsCapacity(room, it.adults)) return { result: "invalido", error: `La habitación ${room.code} no tiene capacidad para ${it.adults} (${it.key}).` };
         const g = guestById.get(it.guest_id!);
         if (!g || g.is_active === false) return { result: "invalido", error: `Huésped inexistente o inactivo (${it.key}).` };
+        // Acompañantes: solo se vinculan los que recepción eligió (guest_id); su nombre y documento salen del registro, no de lo tecleado.
+        for (const c of it.companions) {
+            if (c.guest_id === null) { if (!c.name) return { result: "invalido", error: `Falta el nombre de un acompañante (${it.key}).` }; continue; }
+            const cg = guestById.get(c.guest_id);
+            if (!cg || cg.is_active === false) return { result: "invalido", error: `Acompañante vinculado inexistente o inactivo (${it.key}).` };
+        }
         if (!roomsForItem(it, [room], opts.eq).compatible.length) {
             if (!confirmed.has(it.key)) return { result: "invalido", error: `La habitación ${room.code} (${room.room_type}) no equivale a «${it.occupancy}»: requiere confirmación supervisada (${it.key}).` };
             notes[it.key] = ` · Equivalencia confirmada por recepción: cotizado ${it.occupancy}, asignado ${room.room_type}`;
@@ -162,6 +183,10 @@ export async function convertQuote(
     const items: ConversionItem[] = plan.items.map((it) => ({
         key: it.key, room_id: it.room_id!, guest_id: it.guest_id!, check_in: it.check_in, check_out: it.check_out, adults: it.adults, children: 0,
         net: it.price_net, total: it.price_total,
+        companions: it.companions.map((c) => {
+            const rec = c.guest_id !== null ? guestById.get(c.guest_id) : undefined;
+            return { name: rec ? rec.full_name : c.name, document: rec ? (rec.document_number ?? "") : c.document, guest_id: c.guest_id };
+        }),
         label: `Cotización ${plan.quote_code}${it.passenger_label ? ` · ${it.passenger_label}` : ""}${notes[it.key] ?? ""}`.slice(0, 300),
     }));
     const r = await gw.generate({ quoteId: q.id, items, initialStatus, actorRef: input.actorRef });

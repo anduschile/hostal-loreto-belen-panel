@@ -4,7 +4,7 @@ import type { ConversionGateway, ConversionItem, GenerateResult, GuestInfo, Room
 import type { QuoteRow } from "./service";
 import { findOverlaps, type OverlapReservation } from "../reservations/overlap";
 
-export type MemoryReservation = OverlapReservation & { code: string; quote_id?: number | null; quote_item_key?: string | null; guest_id?: number; total_price?: number; fulfillment_type: string };
+export type MemoryReservation = OverlapReservation & { code: string; quote_id?: number | null; quote_item_key?: string | null; guest_id?: number; total_price?: number; fulfillment_type: string; adults?: number; companions_json?: { name: string; document: string; guest_id?: number | null }[] };
 
 export function createMemoryGateway(seed: { quotes: QuoteRow[]; rooms: RoomInfo[]; guests: GuestInfo[]; reservations?: MemoryReservation[] }, now: () => Date = () => new Date()) {
     const guests: GuestInfo[] = [...seed.guests];
@@ -45,7 +45,7 @@ export function createMemoryGateway(seed: { quotes: QuoteRow[]; rooms: RoomInfo[
             for (const it of items as ConversionItem[]) {
                 n++;
                 if (faults.failAtInsert === n) throw new Error("fallo simulado durante la conversión");
-                staged.push({ id: nextId + staged.length, code: `COT${String(q.number).padStart(4, "0")}-${String(n).padStart(2, "0")}`, status: initialStatus, room_id: it.room_id, guest_id: it.guest_id, check_in: it.check_in, check_out: it.check_out, fulfillment_type: "INTERNAL", quote_id: quoteId, quote_item_key: it.key, total_price: it.total });
+                staged.push({ id: nextId + staged.length, code: `COT${String(q.number).padStart(4, "0")}-${String(n).padStart(2, "0")}`, status: initialStatus, room_id: it.room_id, guest_id: it.guest_id, check_in: it.check_in, check_out: it.check_out, fulfillment_type: "INTERNAL", quote_id: quoteId, quote_item_key: it.key, total_price: it.total, adults: it.adults, companions_json: it.companions.map((c) => ({ name: c.name, document: c.document, ...(c.guest_id !== null ? { guest_id: c.guest_id } : {}) })) });
             }
             nextId += staged.length; reservations.push(...staged);
             q.conversion_status = "reservas_generadas";

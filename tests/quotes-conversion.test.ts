@@ -80,7 +80,7 @@ test("pasajeros: compartir habitación define adultos; sin nombres se asume la o
 test("sin huéspedes ni habitaciones explícitos nunca queda lista; con ids explícitos sí", async () => {
     const q = await accepted({ ...base, check_in: "2026-12-01", check_out: "2026-12-03", lines: [{ occupancy: "doble", rooms: 1 }] });
     assert.equal(buildReservationPlan(q).ready, false);
-    const ok = buildReservationPlan(q, { assignments: { "L0-R0": { guest_id: 10, room_id: 5 } } });
+    const ok = buildReservationPlan(q, { assignments: { "L0-R0": { guest_id: 10, room_id: 5, companions: [{ name: "Acompañante Ficticio" }] } } });
     assert.equal(ok.ready, true);
     assert.deepEqual(ok.blockers, []);
     // ids inválidos (0, negativos, decimales) se ignoran
@@ -93,7 +93,7 @@ test("asignación por tramo pisa solo lo que declara de la de habitación; misma
         { occupancy: "doble", rooms: 1, dates: ["2026-12-01", "2026-12-02", "2026-12-10", "2026-12-11"] },
         { occupancy: "doble", rooms: 1, dates: ["2026-12-02", "2026-12-03"] },
     ] });
-    const p = buildReservationPlan(q, { assignments: { "L0-R0": { guest_id: 1, room_id: 7 }, "L0-R0-S1": { room_id: 8 }, "L1-R0": { guest_id: 2, room_id: 7 } } });
+    const p = buildReservationPlan(q, { assignments: { "L0-R0": { guest_id: 1, room_id: 7, companions: [{ name: "Acompañante Ficticio" }] }, "L0-R0-S1": { room_id: 8 }, "L1-R0": { guest_id: 2, room_id: 7, companions: [{ name: "Acompañante Ficticio" }] } } });
     assert.equal(p.items[1].room_id, 8);
     assert.equal(p.items[1].guest_id, 1); // el tramo solo pisa lo que declara; hereda el huésped de la habitación
     assert.ok(p.blockers.includes("solape_en_plan")); // L0-S0 (1–3 dic) y L1 (2–4 dic) en habitación 7
@@ -184,7 +184,7 @@ test("solo se planifica una cotización aceptada (borrador/enviada bloquean)", a
         assert.ok(p.blockers.includes("no_aceptada"), status);
         assert.equal(p.ready, false);
     }
-    assert.equal(buildReservationPlan({ ...q, status: "enviada" }, { requireAccepted: false, assignments: { "L0-R0": { guest_id: 1, room_id: 1 } } }).ready, true);
+    assert.equal(buildReservationPlan({ ...q, status: "enviada" }, { requireAccepted: false, assignments: { "L0-R0": { guest_id: 1, room_id: 1, companions: [{ name: "Acompañante Ficticio" }] } } }).ready, true);
 });
 
 test("sin noches o sin habitaciones → bloquea sin inventar reservas", () => {
@@ -197,7 +197,7 @@ test("sin noches o sin habitaciones → bloquea sin inventar reservas", () => {
 
 test("conflictos: usa la regla de solape del sistema (salida = entrada no solapa; canceladas no bloquean)", async () => {
     const q = await accepted({ ...base, check_in: "2026-12-10", check_out: "2026-12-12", lines: [{ occupancy: "doble", rooms: 1 }] });
-    const p = buildReservationPlan(q, { assignments: { "L0-R0": { guest_id: 1, room_id: 4 } } });
+    const p = buildReservationPlan(q, { assignments: { "L0-R0": { guest_id: 1, room_id: 4, companions: [{ name: "Acompañante Ficticio" }] } } });
     const mk = (id: number, ci: string, co: string, status = "confirmed", room = 4) => ({ id, room_id: room, fulfillment_type: "INTERNAL", status, check_in: ci, check_out: co });
     assert.deepEqual(detectPlanConflicts(p, [mk(1, "2026-12-08", "2026-12-10"), mk(2, "2026-12-12", "2026-12-14")]), []); // bordes libres
     assert.equal(detectPlanConflicts(p, [mk(3, "2026-12-11", "2026-12-13")]).length, 1);

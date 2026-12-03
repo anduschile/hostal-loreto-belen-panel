@@ -46,7 +46,7 @@ export const supabaseAcceptanceStore: PublicQuoteStore & LinkRepo = {
     },
     async issueLink(a) {
         const { data, error } = await createClient().rpc("hostal_quote_issue_link", {
-            p_quote_id: a.quoteId, p_token_hash: a.tokenHash, p_version_hash: a.versionHash, p_recipient_hash: a.recipientHash, p_expires_at: a.expiresAt, p_actor_ref: a.actorRef ?? null,
+            p_quote_id: a.quoteId, p_token_hash: a.tokenHash, p_version_hash: a.versionHash, p_recipient_hash: a.recipientHash, p_expires_at: a.expiresAt, p_actor_ref: a.actorRef ?? null, p_expected_updated_at: a.expectedUpdatedAt ?? null,
         });
         fail(error);
         return Number(data);

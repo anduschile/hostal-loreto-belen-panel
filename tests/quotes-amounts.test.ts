@@ -71,7 +71,7 @@ test("Σ de reservas generadas = total con IVA aceptado (semántica provisional 
         const dtype = r() < 0.5 ? "porcentaje" : "ninguno";
         const row = rowFrom(lines, dtype, dtype === "porcentaje" ? 1 + Math.floor(r() * 25) : 0);
         const g = createMemoryGateway({ quotes: [row], rooms, guests }, () => new Date("2027-02-15T12:00:00Z"));
-        const assignments = Object.fromEntries(Array.from({ length: nr }, (_, i) => [`L0-R${i}`, { guest_id: 10, room_id: i + 1 }]));
+        const assignments = Object.fromEntries(Array.from({ length: nr }, (_, i) => [`L0-R${i}`, { guest_id: 10, room_id: i + 1, companions: [{ name: "Acompañante Ficticio" }] }]));
         const out = await convertQuote(g, { quoteId: 1, assignments }, { now: new Date("2027-02-15T12:00:00Z") });
         assert.equal(out.result, "generadas", JSON.stringify(out));
         assert.equal(g.reservations.reduce((s, x) => s + (x.total_price ?? 0), 0), row.total, `n=${n}`);

@@ -101,8 +101,8 @@ export async function buildDemoTracking(): Promise<{ tracked: TrackedQuote[]; qu
     // Conversión: q4 se convierte; q3 queda en conflicto (la 101 ya está ocupada por la reserva de q4 en esas noches)
     const gateway = createMemoryGateway({ quotes: [...quotes.values()], rooms: DEMO_ROOMS, guests: DEMO_GUESTS }, () => new Date("2026-12-03T18:00:00Z"));
     const now = new Date("2026-12-03T18:00:00Z");
-    await convertQuote(gateway, { quoteId: q4.id, assignments: { "L0-R0": { guest_id: 10, room_id: 1 } } }, { now });
-    await convertQuote(gateway, { quoteId: q3.id, assignments: { "L0-R0": { guest_id: 11, room_id: 1 }, "L0-R1": { guest_id: 12, room_id: 2 } } }, { now });
+    await convertQuote(gateway, { quoteId: q4.id, assignments: { "L0-R0": { guest_id: 10, room_id: 1, companions: [{ name: "Acompañante Ficticio" }] } } }, { now });
+    await convertQuote(gateway, { quoteId: q3.id, assignments: { "L0-R0": { guest_id: 11, room_id: 1, companions: [{ name: "Acompañante Ficticio" }] }, "L0-R1": { guest_id: 12, room_id: 2, companions: [{ name: "Acompañante Ficticio" }] } } }, { now });
     for (const [id, gq] of gateway.quotes) quotes.set(id, { ...quotes.get(id)!, conversion_status: gq.conversion_status });
     for (const e of gateway.events) events.set(e.quote_id, [...(events.get(e.quote_id) ?? []), { type: e.type as any, actor: "recepcion", at: "2026-12-03T18:00:00.000Z", detail: e.detail as any }]);
 

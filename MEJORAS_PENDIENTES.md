@@ -214,6 +214,10 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 - **Preparación de publicación (3-dic-2026):** (a) el cambio de estado de habitación ahora toma el mismo candado de reservas (migración 03, probado con sesiones reales S10–S12); (b) matriz de compatibilidad A–E: se corrigió que el listado/detalle leyeran `hostal_reservations.quote_id` con solo las migraciones 01+02; (c) la lectura de la página pública tiene límite por instancia; instrucciones de Vercel Firewall en §14.3; (d) garantías de avisos «a lo sumo una vez» documentadas en §14.4 (fallos de correo requieren aviso manual; no hay indicador interno de avisos fallidos — mejora futura); (e) la migración 01 pasó a ser la intervención independiente **SEG-03B** (`docs/seg-03b/`, rama `fix/seg-03b-rls-cotizaciones`); (f) reversión por banderas y por etapa en §14.6. Capturas no versionadas.
 - **Pendiente técnico:** webhook de entrega de Resend; layout raíz propio para la página pública; RPC transaccionales y su prueba contra una base de pruebas; candado común para las rutas que crean reservas; migración de `middleware` a `proxy`.
 
+### LB-COT-02 — correcciones de la revisión independiente (3-dic-2026)
+- Vigencia del PDF del primer envío, reserva del envío por versión (edición/envíos/respuesta del cliente), límite efectivo del cuerpo del PDF público, acompañantes en `companions_json`, noches exactas, capacidad adultos/niños y estado «confirmado» ante reservas canceladas o eliminadas. Detalle en `docs/LB-COT-02_cotizaciones_reservas.md` §15.
+- Pendiente: indicador interno de envíos con registro incierto (hoy solo el mensaje de error y el aviso «No lo reenvíes»); respuesta comercial sobre reservas corporativas sin nómina.
+
 ---
 
 *Este documento se actualiza manualmente. Revisar y depurar cada vez que se cierre una ronda de mejoras.*

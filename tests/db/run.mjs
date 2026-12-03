@@ -60,15 +60,19 @@ admin(`create database ${dbName}`);
 run(join(dir, "00_base.sql"), "base aislada + datos ficticios");
 run(join(dir, "05_legacy_seed.sql"), "datos históricos ficticios (esquema actual)");
 run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD A: esquema actual (sin migraciones) con las consultas del código");
+run(join(dir, "07_compat_envio.sql"), "COMPATIBILIDAD A: envío con reserva por versión");
 run(join(dir, "10_rls_before.sql"), "RLS ANTES (réplica de producción): el hueco existe");
 run(join(seg, "01_rls_cotizaciones.sql"), "migración 01 aplicada (solo en la base aislada)");
 run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD B: esquema + 01");
+run(join(dir, "07_compat_envio.sql"), "COMPATIBILIDAD B: envío con reserva por versión");
 run(join(dir, "21_rls_after.sql"), "RLS DESPUÉS: recepción/superadmin/housekeeping/inactivo/anon/service_role");
 run(join(mig, "02_aceptacion_electronica.sql"), "migración 02 aplicada");
 run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD C: esquema + 01 + 02 (datos históricos intactos)");
+run(join(dir, "07_compat_envio.sql"), "COMPATIBILIDAD C: envío con reserva por versión");
 run(join(dir, "31_acceptance.sql"), "máquina de estados, historial y decisión del cliente");
 run(join(mig, "03_conversion_y_concurrencia.sql"), "migración 03 aplicada");
 run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD D: esquema completo 01+02+03, conversión apagada");
+run(join(dir, "07_compat_envio.sql"), "COMPATIBILIDAD D: envío con reserva por versión");
 run(join(dir, "41_conversion.sql"), "conversión transaccional e inventario");
 run(join(dir, "42_privileges.sql"), "privilegios finales de funciones y tablas");
 
@@ -171,6 +175,56 @@ const holders = (r, d0) => `select count(*) from hostal_reservations where room_
     ]);
     check(/NO_DISPONIBLE/.test(b.err) && b.ms > 1200, `S12 la solicitud pública esperó al bloqueo (${b.ms} ms) y vio la habitación bloqueada (NO_DISPONIBLE)`);
     check(q(`select count(*) from hostal_reservations where room_id=${room("CF")}`) === "0", "S12 no se creó ninguna reserva en la habitación bloqueada");
+}
+// ---- ENVÍO de cotizaciones (migración 02): reserva por versión, un solo envío y edición bloqueada ------------------------------
+const claimSql = (qid, v, status) => `with u as (update hostal_quotes set updated_at = now() where id = ${qid} and status = '${status}' and updated_at = '${v}'::timestamptz returning 1) select count(*) from u;`;
+const quoteVersion = (qid) => q(`select updated_at::text from hostal_quotes where id = ${qid}`);
+// S13: DOS PRIMEROS ENVÍOS simultáneos sobre la misma versión leída: solo uno obtiene la reserva (el otro se detiene antes de enviar)
+{
+    const qid = q(`select lb_quote('borrador')`); const v0 = quoteVersion(qid);
+    const [a, b] = await Promise.all([
+        session("envio-A", `begin; set role service_role; ${claimSql(qid, v0, "borrador")} select pg_sleep(1.5); commit;`),
+        session("envio-B", `set role service_role; ${claimSql(qid, v0, "borrador")}`, 400),
+    ]);
+    check(a.out.split("\n")[0] === "1" && b.out === "0" && b.ms > 1000, `S13 de dos primeros envíos simultáneos solo UNO obtuvo la reserva; el otro esperó (${b.ms} ms) y recibió 0 filas (no habría enviado)`);
+}
+// S14: EDICIÓN vs primer envío en curso (la reserva ya está hecha y el enlace emitido; el correo «tarda» 2 s)
+{
+    const qid = q(`select lb_quote('borrador')`); const v0 = quoteVersion(qid);
+    const envio = `set role service_role;
+with u as (update hostal_quotes set updated_at = now() where id = ${qid} and status = 'borrador' and updated_at = '${v0}'::timestamptz returning updated_at::text as v) select v as v1 from u \\gset
+select hostal_quote_issue_link(${qid}, lb_h('s14'), lb_h('v14'), lb_h('x'), now() + interval '30 days', null, :'v1'::timestamptz) is not null;
+select pg_sleep(2);
+with u as (update hostal_quotes set status = 'enviada', valid_until = current_date + 7, sent_at = now() where id = ${qid} and status = 'borrador' and updated_at = :'v1'::timestamptz returning 1) select count(*) from u;`;
+    const [a, nueva, vieja] = await Promise.all([
+        session("envio", envio),
+        session("edicion-que-leyo-despues-de-la-reserva", `set role service_role;
+select updated_at::text as vr from hostal_quotes where id = ${qid} \\gset
+update hostal_quotes set total = 5, net = 4, iva = 1 where id = ${qid} and status = 'borrador' and updated_at = :'vr'::timestamptz;`, 900),
+        session("edicion-que-leyo-antes", `set role service_role; update hostal_quotes set total = 6, net = 5, iva = 1 where id = ${qid} and status = 'borrador' and updated_at = '${v0}'::timestamptz;`, 900),
+    ]);
+    check(/ENVIO_EN_CURSO/.test(nueva.err) && nueva.ms < 1700, `S14 la edición que leyó la versión vigente fue RECHAZADA de inmediato por el envío en curso (ENVIO_EN_CURSO, ${nueva.ms} ms)`);
+    check(!/ERROR/.test(vieja.err) && vieja.out === "", "S14 la edición que leyó la versión anterior no escribió nada (0 filas)");
+    check(a.out.trim().split("\n").pop() === "1", "S14 la confirmación del envío (misma versión y estado) se aplicó");
+    check(q(`select status || '/' || total from hostal_quotes where id = ${qid}`) === "enviada/119000", "S14 lo enviado coincide con lo registrado: estado «enviada» y condiciones intactas (total 119000)");
+}
+// S15: REENVÍO vs ACEPTACIÓN del cliente: la respuesta llega mientras el reenvío espera al proveedor de correo
+{
+    const qid = q(`select lb_quote('enviada')`);
+    q(`select hostal_quote_issue_link(${qid}, lb_h('s15old'), lb_h('v15'), lb_h('x'), now() + interval '30 days')`);
+    q(`select hostal_quote_replace_links(${qid}, (select id from hostal_quote_access_tokens where token_hash = lb_h('s15old')))`);
+    const reenvio = `set role service_role;
+with u as (update hostal_quotes set updated_at = now() where id = ${qid} and status = 'enviada' returning updated_at::text as v) select v as v1 from u \\gset
+select hostal_quote_issue_link(${qid}, lb_h('s15new'), lb_h('v15'), lb_h('y'), now() + interval '30 days', null, :'v1'::timestamptz) is not null;
+select pg_sleep(2);
+with u as (update hostal_quotes set sent_at = now(), contact_email = 'otro@example.invalid' where id = ${qid} and status = 'enviada' and updated_at = :'v1'::timestamptz returning 1) select count(*) from u;`;
+    const [a, b] = await Promise.all([
+        session("reenvio", reenvio),
+        session("cliente", `set role service_role; select hostal_quote_record_decision(lb_h('s15old'), lb_h('v15'), 'aceptar')->>'result';`, 900),
+    ]);
+    check(b.out === "registrada", "S15 el cliente acepta con el enlace anterior durante el reenvío (la aceptación no se bloquea)");
+    check(a.out.trim().split("\n").pop() === "0", "S15 la confirmación del reenvío NO se aplicó (el estado cambió): no pisa la respuesta del cliente");
+    check(q(`select status || '/' || coalesce(contact_email,'') from hostal_quotes where id = ${qid}`) === "aceptada/ana@example.invalid", "S15 la cotización quedó aceptada y con el destinatario original");
 }
 // S2 CONTROL: sin el trigger, el patrón actual «consultar y luego insertar» SÍ doble-reserva (demuestra que el riesgo es real)
 {

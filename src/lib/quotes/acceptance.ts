@@ -10,7 +10,8 @@ import type { QuoteDeps, QuoteRow } from "./service";
 
 /** Lo que además de leer/decidir necesita el lado de envío: emitir, reemplazar y revocar enlaces. */
 export interface LinkRepo {
-    issueLink(a: { quoteId: number; tokenHash: string; versionHash: string; recipientHash: string; expiresAt: string; actorRef?: string }): Promise<number>;
+    /** `expectedUpdatedAt`: versión de la fila que el envío reservó; la base rechaza el enlace si la cotización ya no está en esa versión. */
+    issueLink(a: { quoteId: number; tokenHash: string; versionHash: string; recipientHash: string; expiresAt: string; actorRef?: string; expectedUpdatedAt?: string | null }): Promise<number>;
     replaceLinks(quoteId: number, keepTokenId: number | null): Promise<number>;
     revokeLink(tokenId: number): Promise<void>;
 }
@@ -33,6 +34,7 @@ export function makeLinkProvider(a: { repo: LinkRepo; baseUrl: string; pepper: s
                 recipientHash: hashToken(ctx.recipient.trim().toLowerCase(), a.pepper),
                 expiresAt: tokenExpiry(ctx.validUntil),
                 actorRef: a.actorRef,
+                expectedUpdatedAt: ctx.expectedUpdatedAt ?? null,
             });
             return { url: buildReviewUrl(a.baseUrl, token), tokenId };
         },

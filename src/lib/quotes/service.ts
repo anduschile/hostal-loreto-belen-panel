@@ -64,6 +64,8 @@ export type QuoteRow = {
     status: QuoteStatus;
     sent_at: string | null;
     created_at?: string;
+    /** Marca de versión de la fila (la usan las comprobaciones optimistas de edición y envío). */
+    updated_at?: string;
     // LB-COT-02 (migración 02, aún NO aplicada): opcionales hasta que existan las columnas en la base.
     conversion_status?: "sin_reservas" | "pendiente_asignacion" | "conflicto_disponibilidad" | "reservas_generadas";
     first_sent_at?: string | null;
@@ -102,8 +104,10 @@ export interface QuoteRepo {
     /**
      * `expectStatus`: compare-and-set. Si se indica y la fila ya no tiene ese estado, NO escribe y devuelve null
      * (otra operación —enviar, aceptar, editar— ganó la carrera). Sin `expectStatus` actualiza sin condición (uso heredado).
+     * `expectUpdatedAt`: versión optimista. El estado solo no basta (una edición simultánea de un borrador conserva «borrador»
+     * pero cambia las condiciones): si la fila ya no tiene esa marca, tampoco escribe y devuelve null.
      */
-    updateQuote(id: number, patch: Partial<QuoteRow>, opts?: { expectStatus?: QuoteStatus }): Promise<QuoteRow | null>;
+    updateQuote(id: number, patch: Partial<QuoteRow>, opts?: { expectStatus?: QuoteStatus; expectUpdatedAt?: string | null }): Promise<QuoteRow | null>;
     deleteQuote(id: number): Promise<void>;
     /**
      * Historial de eventos (envíos, decisiones). OPCIONAL: la tabla hostal_quote_events aún no existe en la base
@@ -156,9 +160,11 @@ export interface QuoteDeps {
      * tendrá la cotización tras el envío (en el primer envío se renueva), para ligar el enlace a esa versión exacta.
      * Devuelve la URL (y opcionalmente el id del token para el ciclo de vida) o null si el flujo de aceptación no está activo.
      */
-    reviewLink?: (quote: QuoteRow, ctx: { validUntil: string | null; recipient: string }) => Promise<ReviewLink | string | null>;
+    reviewLink?: (quote: QuoteRow, ctx: { validUntil: string | null; recipient: string; expectedUpdatedAt?: string | null }) => Promise<ReviewLink | string | null>;
     /** Resultado del envío para el enlace emitido: enviado (reemplaza los anteriores) o no enviado (se revoca el nuevo). */
     onLinkResult?: (r: { quoteId: number; tokenId?: number; sent: boolean }) => Promise<void>;
+    /** ¿El correo saldrá de verdad (QUOTES_EMAIL_MODE=live)? Si no, el envío es simulado y no escribe nada. Por omisión: sí. */
+    emailLive?: () => boolean;
 }
 
 export function validateQuoteInput(input: QuoteInput): string | null {
@@ -331,8 +337,8 @@ export async function updateQuoteDraft(deps: QuoteDeps, id: number, input: Quote
     if (!current) throw new Error("Cotización no encontrada");
     if (current.status !== "borrador") throw new Error("Solo se pueden editar cotizaciones en borrador. Usa «Duplicar como nueva».");
     const fields = await buildQuoteFields(deps, input);
-    const updated = await deps.repo.updateQuote(id, fields, { expectStatus: "borrador" });
-    if (!updated) throw new Error("La cotización cambió de estado mientras se editaba (¿se envió?). Recarga la página.");
+    const updated = await deps.repo.updateQuote(id, fields, { expectStatus: "borrador", expectUpdatedAt: current.updated_at ?? null });
+    if (!updated) throw new Error("La cotización cambió mientras se editaba (¿se envió o la editó otra persona?). Recarga la página.");
     return updated;
 }
 
@@ -378,17 +384,34 @@ export async function sendQuote(deps: QuoteDeps, id: number, opts: { toEmail?: s
     if (!target) throw new Error("La cotización no tiene correo de contacto.");
     if (!EMAIL_RE.test(target)) throw new Error("El correo de destino no es válido.");
 
-    const rates = await deps.repo.getRates();
-    const calc = frozenAmounts(quote) ?? calcForRow(quote, rates); // mismas cifras que la página pública
-    const code = formatQuoteCode(quote.number);
-    const pdfBuffer = await deps.renderPdf(quote, calc);
     const first = quote.status === "borrador";
+    // La vigencia se fija ANTES de generar el PDF: el PDF adjunto, la versión ligada al enlace y la cotización guardada
+    // comparten exactamente la misma fecha (antes el PDF del primer envío imprimía la vigencia heredada del borrador).
     const validUntilAfter = first ? addDays(todayInChile(now()), quote.validity_days) : quote.valid_until;
+    const sentView: QuoteRow = first ? { ...quote, valid_until: validUntilAfter } : quote;
+    const rates = await deps.repo.getRates();
+    const calc = frozenAmounts(sentView) ?? calcForRow(sentView, rates); // mismas cifras que la página pública
+    const code = formatQuoteCode(quote.number);
+    const pdfBuffer = await deps.renderPdf(sentView, calc);
+
+    // RESERVA DEL ENVÍO (solo si el correo saldrá de verdad). Comparar solo el estado no basta: una edición simultánea de un
+    // borrador conserva «borrador» pero cambia las condiciones. La reserva exige que la fila siga exactamente en la versión
+    // leída (estado + marca de versión) y la avanza en la misma sentencia: de dos envíos simultáneos solo uno la obtiene
+    // (el otro se detiene ANTES de emitir enlace o enviar nada, así no hay correos duplicados), y una edición que leyó la
+    // versión anterior ya no puede escribir. Si algo cambió, no se envía nada.
+    let version = quote.updated_at ?? null;
+    if (deps.emailLive?.() ?? true) {
+        const claimed = await deps.repo.updateQuote(id, {}, { expectStatus: quote.status, expectUpdatedAt: version });
+        if (!claimed) throw new Error("La cotización cambió mientras se preparaba el envío (se editó, se envió o el cliente respondió). No se envió nada: recarga y revisa.");
+        version = claimed.updated_at ?? version;
+    }
+
     // Aceptada: copia informativa SIN enlace (no se emite ningún medio para decidir de nuevo).
-    const rawLink = first || quote.status === "enviada" ? await deps.reviewLink?.(quote, { validUntil: validUntilAfter, recipient: target }) : null;
+    const rawLink = first || quote.status === "enviada" ? await deps.reviewLink?.(quote, { validUntil: validUntilAfter, recipient: target, expectedUpdatedAt: version }) : null;
     const link: ReviewLink | null = typeof rawLink === "string" ? { url: rawLink } : rawLink ?? null;
     const reviewUrl = link?.url;
     const linkDone = async (sent: boolean) => { if (link) await deps.onLinkResult?.({ quoteId: id, tokenId: link.tokenId, sent }); };
+    const warnings: string[] = [];
 
     let result: SendEmailResult;
     try {
@@ -402,10 +425,10 @@ export async function sendQuote(deps: QuoteDeps, id: number, opts: { toEmail?: s
         stay: stayText(quote.lines, quote.check_in, quote.check_out).text,
         ...(reviewUrl ? { reviewUrl } : {}),
       });
-    } catch (e) { await linkDone(false); throw e; }
+    } catch (e) { await linkDone(false).catch(() => undefined); throw e; } // el proveedor rechazó: nada salió, el enlace nuevo se revoca
 
     // Modo simulado: el correo NO salió, así que la cotización NO cambia (y el enlace emitido se revoca).
-    if (result.simulated) { await linkDone(false); return { quote, simulated: true, pdfBytes: pdfBuffer.length, providerMessageId: null as string | null, recipient: target }; }
+    if (result.simulated) { await linkDone(false).catch(() => undefined); return { quote, simulated: true, pdfBytes: pdfBuffer.length, providerMessageId: null as string | null, recipient: target, warnings }; }
 
     const sentAt = now().toISOString();
     // El destinatario solo se persiste tras un envío real. Compare-and-set sobre el estado leído: si otra operación
@@ -415,17 +438,29 @@ export async function sendQuote(deps: QuoteDeps, id: number, opts: { toEmail?: s
         ...(target !== quote.contact_email ? { contact_email: target } : {}),
         sent_at: sentAt,
     };
-    const updated = await deps.repo.updateQuote(id, patch, { expectStatus: quote.status });
-    if (!updated) throw new Error("El correo salió, pero la cotización cambió de estado mientras se enviaba. Revisa su estado actual antes de reenviar.");
-    await linkDone(true);
+    // Desde aquí el proveedor YA aceptó el correo. Nunca se reintenta el envío por cuenta propia (duplicaría el mensaje).
+    let updated: QuoteRow | null;
+    try {
+        updated = await deps.repo.updateQuote(id, patch, { expectStatus: quote.status, expectUpdatedAt: version });
+    } catch (e: any) {
+        // El correo salió y no sabemos si la base alcanzó a guardar el envío. El enlace NO se revoca (si el estado sí se guardó,
+        // el cliente debe poder responder); recepción debe verificar antes de reenviar.
+        throw new Error(`El proveedor aceptó el correo (id ${result.providerMessageId ?? "s/n"}), pero NO se pudo registrar el envío: ${e?.message ?? "error de base de datos"}. No lo reenvíes: revisa primero el estado de la cotización.`);
+    }
+    if (!updated) {
+        await linkDone(false).catch(() => undefined); // el enlace del correo ya no corresponde a lo autorizado: se revoca
+        throw new Error("El correo salió, pero la cotización cambió mientras se enviaba (otra persona la editó o el cliente respondió). El enlace del correo fue revocado. Revisa su estado actual antes de reenviar.");
+    }
+    // El correo salió y el envío quedó registrado. Los pasos de cierre no deshacen nada: si fallan, se informan.
+    await linkDone(true).catch((e) => warnings.push(`No se pudieron revocar los enlaces anteriores: ${e?.message ?? "error"}`));
     // Historial (si el repositorio lo soporta): destinatario, momento e id del proveedor para seguimiento de entrega.
     await deps.repo.recordEvent?.(id, {
         type: commercialEvent ? historyEventType(commercialEvent) : "reenviada",
         actor: "recepcion",
         at: sentAt,
         detail: { to: target, provider_message_id: result.providerMessageId ?? null, delivery: "no_confirmada" },
-    });
-    return { quote: updated, simulated: false, pdfBytes: pdfBuffer.length, providerMessageId: result.providerMessageId ?? null, recipient: target };
+    })?.catch?.((e: any) => warnings.push(`El envío no quedó en el historial: ${e?.message ?? "error"}`));
+    return { quote: updated, simulated: false, pdfBytes: pdfBuffer.length, providerMessageId: result.providerMessageId ?? null, recipient: target, warnings };
 }
 
 /**

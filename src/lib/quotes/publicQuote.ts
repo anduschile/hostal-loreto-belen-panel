@@ -23,6 +23,7 @@ import {
 } from "./calc";
 import { checkToken, hashToken, isWellFormedToken, quoteVersionHash, type QuoteTokenRecord } from "./publicToken";
 import { effectiveStatus, transitionCommercial } from "./stateMachine";
+import { buildReservationPlan } from "./conversion";
 import type { QuoteRow } from "./service";
 
 export type PublicDecision = "aceptar" | "rechazar";
@@ -93,9 +94,23 @@ export function buildPublicQuoteView(q: ViewQuote, lineSubtotals: number[], now:
     };
 }
 
-function lodgingStage(q: Partial<Pick<QuoteRow, "conversion_status">>, statuses?: string[]): PublicQuoteView["lodging"] {
+const CANCELLED_RESERVATION = new Set(["cancelled", "cancelada", "rechazada"]);
+
+/** Cuántas reservas generó (o debió generar) la conversión: una por habitación y tramo, según la cotización guardada. */
+function expectedReservations(q: ViewQuote): number {
+    return buildReservationPlan({ ...(q as any), id: 0, company_id: null }, { requireAccepted: false }).items.length;
+}
+
+/**
+ * «Confirmado» exige que TODAS las reservas que debía generar la conversión existan y estén confirmadas. Una reserva vinculada
+ * cancelada o ELIMINADA (ya no aparece) jamás deja mostrar alojamiento confirmado; si no queda ninguna vigente, no hay alojamiento asignado.
+ */
+function lodgingStage(q: ViewQuote, statuses?: string[]): PublicQuoteView["lodging"] {
     if (q.conversion_status !== "reservas_generadas") return "pendiente_asignacion"; // incluye conflicto: el cliente no ve detalles internos
-    if (statuses && statuses.length > 0 && statuses.every((s) => CONFIRMED_RESERVATION.has(s))) return "confirmado";
+    if (!statuses) return "asignado";
+    const live = statuses.map((s) => String(s).trim().toLowerCase()).filter((s) => !CANCELLED_RESERVATION.has(s));
+    if (live.length === 0) return "pendiente_asignacion";
+    if (live.length >= expectedReservations(q) && live.every((s) => CONFIRMED_RESERVATION.has(s))) return "confirmado";
     return "asignado";
 }
 

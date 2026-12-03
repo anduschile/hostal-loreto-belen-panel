@@ -180,7 +180,7 @@ test("una misma habitación sirve a líneas/tramos que NO se solapan; si se cruz
     ];
     const q = accepted(lines);
     const g = createMemoryGateway({ quotes: [q], rooms: ROOMS, guests: GUESTS }, () => NOW);
-    const same = { "L0-R0-S0": { guest_id: 10, room_id: 1 }, "L1-R0-S0": { guest_id: 10, room_id: 1 } };
+    const same = { "L0-R0-S0": { guest_id: 10, room_id: 1, companions: [{ name: "Acompañante Ficticio" }] }, "L1-R0-S0": { guest_id: 10, room_id: 1, companions: [{ name: "Acompañante Ficticio" }] } };
     const view = await getAssignmentView(g, 1, same, { now: NOW });
     assert.ok(view!.plan.ready, "misma habitación en tramos consecutivos: listo");
     assert.equal(view!.conflicts.length, 0);
@@ -217,7 +217,7 @@ test("huésped nuevo: lo crea una persona con sus datos y se usa en la asignaci�
     assert.equal(g.quotes.get(1)!.conversion_status, "pendiente_asignacion", "la cotización sigue aceptada y pendiente");
     const nuevo = g.addGuest({ full_name: "Trabajador Ficticio", document_number: "FICT-777" });
     assert.equal((await g.searchGuests("FICT-777")).length, 1);
-    const ok = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0-S0": { guest_id: nuevo.id, room_id: 1 } } }, { now: NOW });
+    const ok = await convertQuote(g, { quoteId: 1, assignments: { "L0-R0-S0": { guest_id: nuevo.id, room_id: 1, companions: [{ name: "Acompañante Ficticio" }] } } }, { now: NOW });
     assert.equal(ok.result, "generadas");
     const ui = read("src/components/quotes/AsignacionReservas.tsx");
     assert.match(ui, /Nombre completo \*/); assert.match(ui, /No se inventan datos/); assert.match(ui, /Deja esta cotización pendiente/);

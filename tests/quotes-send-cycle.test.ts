@@ -216,7 +216,7 @@ test("concurrencia: aceptar mientras se envía no pisa el resultado (compare-and
     await sendQuote(deps, q.id); // enviada
     // el correo de un REENVÍO está en vuelo y, durante ese tiempo, recepción acepta
     deps.sendEmail = async () => { await changeQuoteStatusManually(deps, q.id, "aceptada"); return { simulated: false, providerMessageId: "re_x" }; };
-    await assert.rejects(() => sendQuote(deps, q.id), /cambió de estado mientras se enviaba/);
+    await assert.rejects(() => sendQuote(deps, q.id), /cambió mientras se enviaba/);
     assert.equal(store.get(q.id)!.status, "aceptada");
 });
 
@@ -228,7 +228,7 @@ test("concurrencia: editar un borrador que se envió en paralelo falla y no alte
     const realUpdate = deps.repo.updateQuote;
     deps.repo.updateQuote = async (id, p, o) => { await realUpdate(id, { status: "enviada" }); return realUpdate(id, p, o); };
     const { updateQuoteDraft } = await import("../src/lib/quotes/service");
-    await assert.rejects(() => updateQuoteDraft(deps, q.id, { ...input, lines: [{ occupancy: "single" as const, rooms: 5 }] }), /cambió de estado mientras se editaba/);
+    await assert.rejects(() => updateQuoteDraft(deps, q.id, { ...input, lines: [{ occupancy: "single" as const, rooms: 5 }] }), /cambió mientras se editaba/);
     const s = store.get(q.id)!;
     assert.equal(JSON.stringify({ lines: s.lines, total: s.total }), original);
 });
