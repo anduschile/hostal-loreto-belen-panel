@@ -6,10 +6,13 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Download, Send, Pencil, Copy, Trash2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { STATUS_STYLE } from "@/components/quotes/statusStyle";
+import { effectiveStatus } from "@/lib/quotes/stateMachine";
 import {
     OCCUPANCY_LABELS, calculateQuote, describeLine, discountLabel, emptyRates, formatQuoteCode, normalizeDiscountType, passengersText, stayText, type RateTable,
 } from "@/lib/quotes/calc";
 import type { QuoteRow } from "@/lib/quotes/service";
+import TrackingDetail from "@/components/quotes/TrackingDetail";
+import type { TrackedQuote } from "@/lib/quotes/trackingModel";
 
 const money = (n: number) => "$" + n.toLocaleString("es-CL");
 const fmtDate = (d?: string | null) => (d ? new Date(d.length === 10 ? d + "T00:00:00" : d).toLocaleDateString("es-CL", { day: "2-digit", month: "long", year: "numeric" }) : "—");
@@ -26,6 +29,8 @@ export default function CotizacionDetallePage({ params }: { params: Promise<{ id
     const [loading, setLoading] = useState(true);
     const [email, setEmail] = useState("");
     const [busy, setBusy] = useState<"" | "send" | "delete">("");
+    const [tracked, setTracked] = useState<TrackedQuote | null>(null);
+    const [conversionOn, setConversionOn] = useState(false);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -36,6 +41,8 @@ export default function CotizacionDetallePage({ params }: { params: Promise<{ id
             setQuote(qj.data);
             setEmail(qj.data.contact_email ?? "");
             if (xj.ok) setRates(xj.data.rates);
+            // Seguimiento (historial y reservas vinculadas): solo lectura; si falla, el detalle sigue funcionando.
+            fetch(`/api/quotes/${id}/tracking`).then((r) => r.json()).then((tj) => { if (tj.ok) { setTracked(tj.data); setConversionOn(!!tj.flags?.conversion); } }).catch(() => {});
         } catch (e: any) {
             toast.error(e.message || "No se pudo cargar la cotización");
         } finally {
@@ -66,8 +73,8 @@ export default function CotizacionDetallePage({ params }: { params: Promise<{ id
         try {
             const r = await (await fetch(`/api/quotes/${quote.id}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim() }) })).json();
             if (!r.ok) throw new Error(r.error);
-            if (r.simulated) toast.warning("EL CORREO NO SALIÓ: el sistema está en modo simulado. La cotización quedó como borrador.", { duration: 15000 });
-            else toast.success("Cotización enviada.");
+            if (r.simulated) toast.warning("EL CORREO NO SALIÓ: el sistema está en modo simulado. La cotización no cambió de estado.", { duration: 15000 });
+            else toast.success("Correo aceptado por el proveedor de envío. Eso no garantiza que haya llegado a la bandeja del cliente.", { duration: 8000 });
             await load();
         } catch (e: any) {
             toast.error(e.message || "No se pudo enviar");
@@ -99,7 +106,7 @@ export default function CotizacionDetallePage({ params }: { params: Promise<{ id
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                     <h1 className="text-2xl font-bold text-slate-800">{code}</h1>
-                    <span className={`text-xs rounded-full px-2.5 py-1 ${STATUS_STYLE[quote.status]}`}>{quote.status}</span>
+                    <span className={`text-xs rounded-full px-2.5 py-1 ${STATUS_STYLE[effectiveStatus(quote)]}`}>{effectiveStatus(quote)}</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <a href={`/api/quotes/${quote.id}/pdf`} className={`${btn} border-slate-300 text-slate-700 hover:bg-slate-50`}><Download size={16} /> Descargar PDF</a>
@@ -127,7 +134,15 @@ export default function CotizacionDetallePage({ params }: { params: Promise<{ id
                     <Row label="Noches">{nights}</Row>
                     </>) : <Row label="Estadía">{stay}</Row>}
                     <Row label="Vigencia">{quote.validity_days} días{quote.valid_until ? ` (hasta el ${fmtDate(quote.valid_until)})` : ""}</Row>
-                    <Row label="Fecha de envío">{quote.sent_at ? fmtDate(quote.sent_at) : (quote.status === "enviada" || quote.status === "aceptada") ? "Sin envío registrado por el sistema" : "Sin enviar"}</Row>
+                    {quote.status === "aceptada" && quote.accepted_via && (
+                        <Row label="Aceptación">{quote.accepted_via === "cliente" ? "Por el cliente mediante el enlace (acredita posesión del enlace; no es firma electrónica certificada)" : "Registrada por recepción"}{quote.responded_at ? ` · ${fmtDate(quote.responded_at)}` : ""}</Row>
+                    )}
+                    {quote.status === "rechazada" && quote.rejection_reason && <Row label="Motivo de rechazo">{quote.rejection_reason}</Row>}
+                    {quote.status === "aceptada" && quote.accepted_via && quote.conversion_status && (
+                        <Row label="Conversión">{quote.conversion_status === "reservas_generadas" ? "Reservas generadas" : quote.conversion_status === "conflicto_disponibilidad" ? "Conflicto de disponibilidad" : "Pendiente de asignación"}
+                            {(quote.conversion_status === "pendiente_asignacion" || quote.conversion_status === "conflicto_disponibilidad") && <> · <Link href={`/panel/cotizaciones/${quote.id}/asignacion`} className="text-emerald-700 underline">Asignar y generar reservas</Link></>}</Row>
+                    )}
+                    <Row label="Fecha de envío">{quote.sent_at ? `${fmtDate(quote.sent_at)} · último envío aceptado por el proveedor` : (quote.status === "enviada" || quote.status === "aceptada") ? "Sin envío registrado por el sistema" : "Sin enviar"}</Row>
                 </dl>
             </section>
 
@@ -166,7 +181,13 @@ export default function CotizacionDetallePage({ params }: { params: Promise<{ id
                 </section>
             )}
 
-            <section className="bg-white rounded-lg border border-slate-200 p-5 space-y-3">
+            {tracked && (tracked.send || tracked.response || tracked.events.length > 0 || tracked.reservations.length > 0) && (
+                <div id="reservas" className="scroll-mt-4">
+                    <TrackingDetail open={tracked} assignHref={conversionOn ? `/panel/cotizaciones/${quote.id}/asignacion` : null} />
+                </div>
+            )}
+
+            <section id="enviar" className="bg-white rounded-lg border border-slate-200 p-5 space-y-3 scroll-mt-4">
                 <h2 className="font-semibold text-slate-700">{isDraft ? "Enviar por correo" : "Reenviar por correo"}</h2>
                 <div className="flex flex-wrap gap-2 items-end">
                     <div className="flex-1 min-w-64">
