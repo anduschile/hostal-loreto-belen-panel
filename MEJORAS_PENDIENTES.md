@@ -1,6 +1,6 @@
 # Mejoras Pendientes — Sistema Hostal Loreto Belén
 
-**Última actualización:** 3 de diciembre 2026 (H-03 integrado; apertura de LB-COT-02)
+**Última actualización:** 3 de diciembre 2026 (H-03 validado en producción; SEG-03B cerrado; LB-COT-02 sincronizada con `master`)
 **Contexto:** Consolidado de hallazgos durante la implementación del módulo de Gestión de Menús (alojamiento + comida para empresas convenio, caso inicial: Multiexport).
 
 ---
@@ -135,7 +135,7 @@ Diagnóstico de solo lectura sobre `master` (4582ae5). Prioridades: **Alta** = c
 |---|---|---|---|
 | H-01 | Alta | `hostal_public_create_request` (SECURITY DEFINER) ejecutable por PUBLIC/anon/authenticated: se puede llamar por `/rest/v1/rpc/` saltándose Turnstile, honeypot y CORS; los límites de la base son burlables. | **Aplicada en producción el 03/12/2026 y validada** (ver 7.7) |
 | H-02 | Alta | Dependencias vulnerables (`next`, `zod`, `postcss`, `sharp`, `source-map-js`, `uuid`/`exceljs` y transitivas): 21 en `npm audit` (10 en producción). | **Cerrado el 03/12/2026.** Correcciones integradas en `master` (PR #11); auditoría 21 → 0 vulnerabilidades totales y 10 → 0 en producción; pruebas locales y Vercel Preview satisfactorias; despliegue confirmado por el usuario (ver 7.9) |
-| H-03 | Media | Casi ninguna ruta `/api` valida rol: cualquier usuario activo (incluido `housekeeping`) accede a pagos, huéspedes, reservas, empresas, menús. Las páginas del panel tampoco comprobaban rol. | **Integrado en `master` mediante el PR #12 (commit de producción `0ce350d`); despliegue en Vercel exitoso.** **Validación funcional manual pendiente** (pauta en `docs/SEG-03_H-03_matriz_permisos.md`): no cerrar hasta completarla (ver 7.10) |
+| H-03 | Media | Casi ninguna ruta `/api` valida rol: cualquier usuario activo (incluido `housekeeping`) accede a pagos, huéspedes, reservas, empresas, menús. Las páginas del panel tampoco comprobaban rol. | **Integrado (PR #12, commit `0ce350d`), desplegado y validado manualmente en producción: 43/43 comprobaciones de la pauta** (recepción 15/15 operativas y 9/9 restricciones; superadministrador 9/9, incluido el acceso a la página de auditoría; sin sesión 6/6; finales 4/4; API pública de disponibilidad HTTP 200). **Pendientes:** housekeeping con una cuenta real y pruebas de escritura integral, en entorno aislado. *El acceso a la página de auditoría NO equivale a que la funcionalidad de auditoría esté desarrollada.* |
 | H-04 | Media | `PUT /api/guests`, `PATCH /api/companies/[id]` y `PUT /api/meal-consumption/[id]` pasan el cuerpo sin lista de campos autorizados a `.update()` (mass-assignment). | Pendiente (ampliado en SEG-03) |
 | H-05 | Media | Sin rate limiting a nivel de aplicación. | Pendiente |
 | H-06 | Media | `/api/users` (POST/PATCH) sin validar email, contraseña ni rol. | Pendiente |
@@ -149,7 +149,7 @@ Diagnóstico de solo lectura sobre `master` (4582ae5). Prioridades: **Alta** = c
 | H-14 | Baja | `ReservationFormModal.tsx` de 100 KB y 3 propiedades duplicadas (líneas 633-635). | Pendiente |
 | H-15 | Baja | Logs y SQL sueltos versionados (`build_error.log`, `error.log`, `lint_error.log`, `build_try_2.log`, `build_log.txt`, `supa_*.sql`, `guests_schema.sql`); sin secretos. | Pendiente |
 | H-16 | Baja | Carpeta huérfana `src/app/(panel)/` (6 páginas vacías servidas en `/usuarios`, `/pagos`…). | Pendiente |
-| H-17 | Baja | Historial de migraciones de Supabase desalineado con `supabase/migrations/`; RLS y funciones públicas sin SQL versionado. | Pendiente |
+| H-17 | Baja | Historial de migraciones de Supabase desalineado con `supabase/migrations/`; RLS y funciones públicas sin SQL versionado. | Pendiente. **Conciliar además** (sin tocar el historial hasta entonces): SEG-03B (`docs/seg-03b/01_rls_cotizaciones.sql`) se aplicó **manualmente** en el SQL Editor el 3-dic-2026 y no figura en `supabase_migrations.schema_migrations` |
 | H-18 | Baja | Texto de WhatsApp duplicado y error TS en `WhatsappPreviewModal`. | Pendiente |
 | H-19 | Media | Privilegios predeterminados del esquema `public`: toda función nueva nace con EXECUTE para `anon` y `authenticated` (origen de H-01). Revisar a futuro, **sin modificarlos todavía**: afectan a todas las apps del proyecto compartido. | Registrado; sin acción |
 
@@ -192,7 +192,7 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 - **Cierre definitivo (03/12/2026):** la validación funcional que no era posible aquí (login, dashboard, reservas, calendario, huéspedes, empresas, pagos, cotizaciones y PDF, menús y exportación Excel) se realizó con sesión real en local y en **Vercel Preview con resultado satisfactorio**; el PR #11 está integrado en `master` (0548670) y el **despliegue fue confirmado por el usuario**. H-02 queda cerrado.
 - **Mantenimiento futuro (no son vulnerabilidades activas):** desfase de versiones menores (`@supabase/supabase-js`, `resend`, `recharts`, `@react-pdf/renderer`) y mayores (`eslint` 10, `typescript` 7, `lucide-react` 1.x, `@supabase/ssr` 0.12): fuera del alcance de H-02. Next.js avisa de que la convención `middleware` está obsoleta a favor de `proxy` (**migración futura de `middleware` a `proxy`**; el aviso ya existía). `/manifest.json` redirige a `/login` sin sesión por el matcher del middleware (comportamiento previo, no tocado).
 
-### 7.10. SEG-03 / H-03 — Autorización por roles (03/12/2026; integrado vía PR #12, commit `0ce350d`, desplegado; validación manual pendiente)
+### 7.10. SEG-03 / H-03 — Autorización por roles (03/12/2026; integrado vía PR #12, commit `0ce350d`, desplegado; validado en producción 43/43, housekeeping pendiente en entorno aislado)
 
 - **Qué hace:** matriz central `src/lib/auth/permissions.ts` (única fuente), `requirePermission` en las **74 handlers privados** de `/api` (primero en cada handler), `requirePagePermission` en 12 páginas de servidor y 5 layouts de segmento (7 páginas de cliente), menú lateral derivado de la misma matriz y middleware que rechaza roles desconocidos. API públicas (`/api/public/*`) y H-01 intactos.
 - **Superadmin** conserva todo; **recepción** conserva todo lo operativo (sin usuarios, tarifas/configuración del cotizador, auditoría); **housekeeping**: solo `/api/housekeeping` y `/panel/housekeeping` (mínimo privilegio; rutas de habitaciones negadas porque su estado es disponibilidad comercial y la página lee tarifas). Auditoría: solo superadmin.
@@ -201,6 +201,7 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 - **Pruebas:** `npm test` 277/277 (262 previas + 15 nuevas); `tsc` 10 errores (todos históricos; bajó de 14 al desaparecer los 4 de `auth.response` en `/api/users*`); build correcto; `npm audit --omit=dev` 0.
 - **Housekeeping:** `POST /api/housekeeping` valida estado de limpieza (sucia/en_limpieza/lista/mantenimiento), fecha `YYYY-MM-DD` y notas (texto ≤ 500); solo escribe en `hostal_housekeeping` con campos fijos (no toca disponibilidad comercial, tarifas, capacidad ni reservas). Las notas son texto libre: no deben usarse para datos personales de huéspedes. **Limitación:** no hay usuarios reales con rol housekeeping, por lo que solo está cubierto por pruebas automatizadas.
 - **Pendiente:** validación manual en Preview (pauta en el documento de la matriz); decisión comercial sobre operaciones destructivas de recepción; **vista limitada de ocupación y limpieza para housekeeping (mejora futura, no construida)**; H-04 (ampliado a los 3 puntos) y H-06 siguen pendientes; mantener `AGENTS.md` fuera de H-03 (lo genera `next dev`, ver `node_modules/next/dist/server/lib/generate-agent-files.js`; sus avisos de actualización no autorizan actualizar dependencias).
+- **Cierre (3-dic-2026):** validación manual en producción satisfactoria, 43/43 (recepción 15/15 + 9/9, superadministrador 9/9, sin sesión 6/6, finales 4/4; disponibilidad pública HTTP 200). Sigue pendiente housekeeping con una cuenta real y escritura integral en entorno aislado. La página de auditoría es accesible para superadmin; eso no significa que la funcionalidad de auditoría esté construida.
 
 ### 7.11. LB-COT-02 — Gestión comercial, aceptación y conversión de cotizaciones a reservas (nueva mejora funcional; en desarrollo local)
 
@@ -217,6 +218,9 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 ### LB-COT-02 — correcciones de la revisión independiente (3-dic-2026)
 - Vigencia del PDF del primer envío, reserva del envío por versión (edición/envíos/respuesta del cliente), límite efectivo del cuerpo del PDF público, acompañantes en `companions_json`, noches exactas, capacidad adultos/niños y estado «confirmado» ante reservas canceladas o eliminadas. Detalle en `docs/LB-COT-02_cotizaciones_reservas.md` §15.
 - Pendiente: indicador interno de envíos con registro incierto (hoy solo el mensaje de error y el aviso «No lo reenvíes»); respuesta comercial sobre reservas corporativas sin nómina.
+
+### 7.12. SEG-03B — Protección de acceso directo a cotizaciones (03/12/2026): CERRADO Y VALIDADO EN PRODUCCIÓN
+PR #13 fusionado (commit `4911f260baa5a784cfd6926cb2f4ddd1760b90a3`), Vercel desplegado, migración `docs/seg-03b/01_rls_cotizaciones.sql` aplicada **manualmente** en `khryuvmashcqwsuhhsdd` (Success. No rows returned). Respaldo previo `hostal_2026-12-02_2247.zip.gpg` verificado y descifrado (SHA-256 idéntico). Después: 23/4/1 filas y secuencia en 24 sin cambios; políticas 5 → 0; RLS activo; `anon`/`authenticated`/PUBLIC sin privilegios (tabla, columna, secuencia); `service_role` conservado; acceso de clientes → 42501. Funcional 8/8 (recepción y superadmin; PDF de COT-0022). Detalle en `docs/seg-03b/SEG-03B_proteccion_acceso_directo_cotizaciones.md` §7. **Pendientes:** restauración BD-04 y verificación independiente de la copia remota (proyecto de infraestructura y respaldos); conciliar el historial de migraciones (H-17).
 
 ---
 

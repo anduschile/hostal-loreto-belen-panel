@@ -1,6 +1,6 @@
 # SEG-03B — Protección de acceso directo a cotizaciones
 
-**Estado:** preparada y probada en una base PostgreSQL aislada. **No aplicada en producción.** Intervención independiente: no depende de LB-COT-02 ni de ningún cambio de código.
+**Estado: CERRADO Y VALIDADO EN PRODUCCIÓN (3-dic-2026).** Integrada en `master` mediante el PR #13 (commit `4911f260baa5a784cfd6926cb2f4ddd1760b90a3`), desplegada en Vercel y **aplicada manualmente** en Supabase (ver §7). Intervención independiente: no depende de LB-COT-02 ni de ningún cambio de código.
 
 ## 1. Hallazgo (consulta de solo lectura a producción, 3-dic-2026)
 - `hostal_quotes` tiene la política `quotes_all` (`FOR ALL`, rol `authenticated`, `using/with check hostal_is_panel_user()`): **cualquier usuario activo del panel, también `housekeeping`, puede leer, insertar, actualizar y borrar cotizaciones directamente contra PostgREST con su JWT**, saltándose la matriz de permisos H-03 y las reglas de las rutas `/api`.
@@ -37,3 +37,28 @@ El bloque `ROLLBACK` al final del SQL recrea las políticas y los privilegios an
 
 ## 6. Independencia
 No depende de LB-COT-02. LB-COT-02 solo lo recomienda como primer paso porque sus tablas nuevas nacen ya sin acceso para clientes. El mismo archivo vive en ambas ramas con contenido idéntico, de modo que la fusión de ambas no genera conflicto.
+
+## 7. Cierre definitivo (3-dic-2026)
+**Aplicación.** El archivo `01_rls_cotizaciones.sql` (sin modificaciones respecto del integrado en el PR #13) se ejecutó **manualmente en el SQL Editor** de Supabase, proyecto `khryuvmashcqwsuhhsdd`. Resultado: *Success. No rows returned.* **No se aplicó con `supabase db push` ni con la integración Supabase–GitHub, y no figura en `supabase_migrations.schema_migrations`** (se registrará al conciliar el historial: hallazgo **H-17**; no se modificó el historial).
+
+**Respaldo previo.** `hostal_2026-12-02_2247.zip.gpg` (procedimiento `docs/respaldo/respaldo-hostal.ps1`): integridad de 10 archivos comprobada con el manifiesto SHA-256; cobertura de las tres tablas, políticas, privilegios y la secuencia verificada en los dos volcados; descifrado AES-256 satisfactorio y SHA-256 del ZIP original y del descifrado idénticos; copia temporal eliminada. **Pendientes (proyecto de infraestructura y respaldos):** restauración completa BD-04 y verificación independiente de la copia remota.
+
+**Verificación posterior (solo lectura).**
+| Comprobación | Antes | Después |
+|---|---|---|
+| Filas `hostal_quotes` / `rates` / `settings` | 23 / 4 / 1 | 23 / 4 / 1 |
+| `hostal_quote_number_seq.last_value` | 24 | 24 |
+| RLS activo (3 tablas) | sí | sí |
+| Políticas sobre las 3 tablas | 5 permisivas | 0 |
+| `anon`, privilegios de tabla/columna | ninguno | ninguno |
+| `authenticated`, privilegios de tabla/columna | los 7 (incluido TRUNCATE) | ninguno |
+| PUBLIC | ninguno | ninguno |
+| `anon`/`authenticated` sobre la secuencia | SELECT, UPDATE, USAGE | ninguno |
+| `service_role`, tablas y secuencia | conserva | conserva |
+| Acceso efectivo de clientes (`SELECT` en transacción de solo lectura) | permitido a `authenticated` | SQLSTATE 42501 (`authenticated` y `anon`) |
+| Lectura con `service_role` | 23 / 4 / 1 | 23 / 4 / 1 |
+Las comprobaciones usaron `has_table_privilege`, `has_any_column_privilege`, `has_sequence_privilege` y `aclexplode`; **nunca `nextval`/`setval`** (los incrementos de secuencias no se revierten). No se detectaron cambios inesperados en las demás estructuras comprobadas (reservas, huéspedes, funciones helper, historial de migraciones). `service_role` conserva además `TRUNCATE`/`REFERENCES`/`TRIGGER` por defecto de Supabase (el script no los otorga ni los revoca; es solo servidor).
+
+**Pruebas funcionales en producción: 8/8.** Recepción: listado, consulta, descarga de PDF, formulario de nueva cotización sin guardar, y `/api/quote-rates` denegado. Superadministrador: tarifas, configuración, sin errores inesperados en consola. Evidencia: PDF de COT-0022 generado correctamente (no se incorpora al repositorio).
+
+**Dictamen final: SEG-03B CERRADO Y VALIDADO EN PRODUCCIÓN.**

@@ -227,7 +227,7 @@ Modificados: `src/lib/quotes/service.ts`, `src/lib/email/sendQuoteEmail.ts`, `sr
 
 ## 12. Segunda intervención (aceptación electrónica y conversión supervisada) — estado final
 
-**Migraciones preparadas, NO aplicadas en producción** (`docs/lb-cot-02/migraciones/` para 02 y 03; la 01 es la intervención independiente SEG-03B en `docs/seg-03b/`; orden obligatorio): `01_rls_cotizaciones.sql` (cierra el acceso directo por PostgREST a `hostal_quotes`, `hostal_quote_rates`, `hostal_quote_settings`; el hallazgo se confirmó solo con consultas de lectura), `02_aceptacion_electronica.sql`, `03_conversion_y_concurrencia.sql`. El borrador `LB-COT-02_migraciones_propuestas.sql` quedó reemplazado.
+**Migraciones 02 y 03 preparadas, NO aplicadas en producción** (`docs/lb-cot-02/migraciones/`). **La 01 ya está aplicada en producción** como la intervención independiente SEG-03B (`docs/seg-03b/`, aplicada manualmente el 3-dic-2026, cerrada y validada): **no es una operación pendiente del nuevo cotizador**. Orden obligatorio de las pendientes: 02 → 03. Referencia histórica del contenido de la 01: `01_rls_cotizaciones.sql` (cierra el acceso directo por PostgREST a `hostal_quotes`, `hostal_quote_rates`, `hostal_quote_settings`; el hallazgo se confirmó solo con consultas de lectura), `02_aceptacion_electronica.sql`, `03_conversion_y_concurrencia.sql`. El borrador `LB-COT-02_migraciones_propuestas.sql` quedó reemplazado.
 
 **Pruebas** (BD Postgres local aislada, sin contacto con Supabase): `npm run test:db` → 197 comprobaciones correctas, incluida concurrencia real (sesiones separadas) entre solicitud pública, conversión y reserva manual con el mismo candado. `npm test` → 380/380. `npx tsc --noEmit` → 10 errores previos en archivos ajenos. `npm run build` OK. `git diff --check` sin errores (solo aviso de fin de línea).
 
@@ -342,7 +342,7 @@ Equivalencia single/matrimonial · semántica financiera de `total_price` (hoy p
 Ver el informe de entrega (resultados de la última ejecución de `npm test`, `npm run test:db`, `npm run build`, `npx tsc --noEmit`, `npm audit`, `npm audit --omit=dev`, `git diff --check`).
 
 ### 14.10 Orden de publicación revisado
-1. **SEG-03B** (migración 01): rama `fix/seg-03b-rls-cotizaciones` → revisión → aplicar en Preview/copia → producción → verificación manual (§4 del documento SEG-03B). 2. **Código de LB-COT-02 con todas las banderas apagadas** (compatible con esquema A/B; no requiere 02 ni 03). 3. Migración **02** → Firewall (tres reglas) verificado → `QUOTE_TOKEN_PEPPER` + `QUOTE_ACCEPTANCE_ENABLED` en Preview con cotización ficticia → producción. 4. Migración **03** (incluye el candado de estado de habitación) → probar en Preview con datos ficticios. 5. `QUOTE_CONVERSION_ENABLED` solo tras las decisiones de §14.8. Cada paso es reversible apagando banderas (§14.6).
+1. **SEG-03B** (migración 01): **HECHO** — integrada (PR #13, `4911f26`), aplicada manualmente en producción y validada el 3-dic-2026 (documento SEG-03B §7); el paso queda omitido. 2. **Código de LB-COT-02 con todas las banderas apagadas** (compatible con esquema A/B; no requiere 02 ni 03). 3. Migración **02** → Firewall (tres reglas) verificado → `QUOTE_TOKEN_PEPPER` + `QUOTE_ACCEPTANCE_ENABLED` en Preview con cotización ficticia → producción. 4. Migración **03** (incluye el candado de estado de habitación) → probar en Preview con datos ficticios. 5. `QUOTE_CONVERSION_ENABLED` solo tras las decisiones de §14.8. Cada paso es reversible apagando banderas (§14.6).
 
 ## 15. Correcciones de la revisión independiente en GitHub (3-dic-2026)
 
@@ -383,3 +383,9 @@ Sin cambios respecto a §14.8: equivalencia single/matrimonial, semántica de `t
 
 ### 15.7 Compatibilidad con la migración 02 ya revisada
 La firma de `hostal_quote_issue_link` ganó un parámetro (`p_expected_updated_at`); la migración elimina la anterior (`drop function if exists`) y no deja sobrecargas. Si la 02 anterior se hubiese aplicado en alguna copia, basta volver a aplicar esta versión (es idempotente). El código con la bandera de aceptación apagada no llama a esa función.
+
+## 16. Sincronización con master tras el cierre de SEG-03B (3-dic-2026)
+- La rama `feature/cotizaciones-aceptacion-reservas` incorporó `origin/master` (`4911f26`) con un **merge normal** (sin reescribir historial ni force push). Sin conflictos: los archivos compartidos con SEG-03B (`docs/seg-03b/*`, `tests/db/00_base.sql`, `05`, `06`, `10`, `21`, `run-seg03b.mjs`) son idénticos a `master`.
+- La migración 01 figura como **ya aplicada en producción** (manualmente; sin fila en `schema_migrations`: conciliación en H-17). Las pendientes de este módulo son solo la 02 y la 03. El código con banderas apagadas no necesita ninguna de las dos.
+- Producción tras SEG-03B: las tres tablas del cotizador no son accesibles para `anon`/`authenticated`; el acceso legítimo es solo el servidor con `service_role`, que es lo que usa este módulo. Las tablas nuevas de la 02 nacen sin acceso de clientes.
+- Sin cambios de lógica comercial. Aceptación y conversión siguen desactivadas. Se esperan las definiciones comerciales de Fernando (§14.8) antes de volver a modificar el cotizador.
