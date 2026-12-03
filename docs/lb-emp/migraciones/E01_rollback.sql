@@ -1,0 +1,30 @@
+-- Rollback de E01 (LB-EMP-01A / LB-EMP-02A). Solo si NO se quiere conservar la configuración ni los documentos registrados:
+-- elimina datos. Exportar antes si hay referencias reales. No afecta a hostal_quotes ni a las migraciones 01-03.
+drop trigger if exists hostal_emp_snapshot_ins on public.hostal_reservations;
+drop trigger if exists hostal_emp_snapshot_upd on public.hostal_reservations;
+drop function if exists public.hostal_emp_snapshot_trg();
+drop function if exists public.hostal_emp_doc_control(date);
+drop function if exists public.hostal_emp_pending_verifications();
+drop function if exists public.hostal_emp_verify_pending(bigint,text);
+drop function if exists public.hostal_emp_mark_verification_pending(bigint,text,text);
+drop function if exists public.hostal_emp_resolve_verification(bigint,bigint,jsonb,text);
+drop function if exists public.hostal_emp_ver_state(bigint);
+drop function if exists public.hostal_emp_checkout_review(bigint,boolean,text,text);
+drop function if exists public.hostal_emp_incorporate_historical(bigint,text);
+drop function if exists public.hostal_emp_adjust_reservation_terms(bigint,boolean,boolean,jsonb,text,text);
+drop function if exists public.hostal_emp_invalidate_doc_ref(bigint,text,text);
+drop function if exists public.hostal_emp_add_doc_ref(bigint,text,text,date,text,bigint,text,text);
+drop function if exists public.hostal_emp_set_company_terms(bigint,jsonb,jsonb,text);
+drop function if exists public.hostal_emp_snapshot_reservation(bigint,text,text);
+drop function if exists public.hostal_emp_has_missing(jsonb);
+drop function if exists public.hostal_emp_missing(bigint);
+drop function if exists public.hostal_emp_company_groups(bigint);
+drop function if exists public.hostal_emp_clean_groups(jsonb);
+drop function if exists public.hostal_emp_is_service(text,text);
+drop table if exists public.hostal_emp_events;
+drop function if exists public.hostal_emp_events_append_only();
+drop table if exists public.hostal_doc_refs;
+drop table if exists public.hostal_reservation_doc_terms;
+drop table if exists public.hostal_company_terms_log;
+drop table if exists public.hostal_company_doc_groups;
+drop table if exists public.hostal_company_terms;
