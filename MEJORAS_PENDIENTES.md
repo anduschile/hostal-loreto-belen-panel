@@ -134,7 +134,7 @@ Diagnóstico de solo lectura sobre `master` (4582ae5). Prioridades: **Alta** = c
 | ID | Prioridad | Hallazgo | Estado |
 |---|---|---|---|
 | H-01 | Alta | `hostal_public_create_request` (SECURITY DEFINER) ejecutable por PUBLIC/anon/authenticated: se puede llamar por `/rest/v1/rpc/` saltándose Turnstile, honeypot y CORS; los límites de la base son burlables. | **Aplicada en producción el 03/12/2026 y validada** (ver 7.7) |
-| H-02 | Alta | Dependencias de producción vulnerables (`next`, `zod`, `postcss`, `sharp`, `source-map-js`, `uuid`/`exceljs`): 10 en `npm audit --omit=dev`. | Pendiente |
+| H-02 | Alta | Dependencias vulnerables (`next`, `zod`, `postcss`, `sharp`, `source-map-js`, `uuid`/`exceljs` y transitivas): 21 en `npm audit` (10 en producción). | **Correcciones implementadas y pruebas locales aprobadas** (auditoría 03/12/2026: 21 → 0 vulnerabilidades totales y 10 → 0 en producción) en la rama `fix/seg-02-dependencias-vulnerables`. **No cerrado:** falta la validación funcional en Vercel Preview y en producción (ver 7.9) |
 | H-03 | Media | Casi ninguna ruta `/api` valida rol: cualquier usuario activo (incluido `housekeeping`) accede a pagos, huéspedes, reservas, empresas, menús. | Pendiente |
 | H-04 | Media | `PUT /api/guests` pasa el cuerpo sin validar a `.update()` (mass-assignment). | Pendiente |
 | H-05 | Media | Sin rate limiting a nivel de aplicación. | Pendiente |
@@ -175,6 +175,22 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 - [ ] **BD-03 — Automatización diaria de respaldos externos.** Las cinco tareas programadas de Claude ya tienen frecuencia **diaria**. La mejora de manifiestos, validación, cifrado automático y retención (propuesta inicial: 7 diarias, 4 semanales y 3 mensuales, sin duplicar respaldos completos del proyecto Supabase compartido, sin credenciales expuestas y con aviso de fallos) se gestiona en el proyecto independiente **AndusChile — Infraestructura y Respaldos**, junto con Drive y GPG. No se contrató ni modificó ningún plan.
 - [ ] **BD-04 — Restauración ensayada.** Pendiente del proyecto independiente de infraestructura: restaurar un respaldo en un proyecto Supabase nuevo y vacío, comparar conteos y permisos y registrar tiempos. Un respaldo no se considera válido hasta completar este ensayo.
 - [ ] **Revisión futura de privilegios predeterminados de funciones** (H-19), sin modificarlos mientras el proyecto siga compartido.
+
+### 7.9. SEG-02 / H-02 — Dependencias vulnerables (03/12/2026)
+
+- **Antes:** 21 vulnerabilidades en `npm audit` (2 críticas, 8 altas, 11 moderadas); 10 en producción (1 crítica, 6 altas, 3 moderadas).
+- **Después:** **0** en ambos (`npm audit` y `npm audit --omit=dev`).
+- **Cambios:** solo `package-lock.json` (actualizaciones semver compatibles con `npm audit fix`, sin `--force`) y un `overrides` en `package.json`. Los rangos de `dependencies` no cambiaron.
+  - `next` 16.2.9 → 16.5.0 (25 avisos. Aplican en parte: el panel usa `next/image` (login y barra lateral, solo logo local, sin `remotePatterns`), así que los avisos del optimizador de imágenes eran alcanzables vía `/_next/image`; no usa `next/og`, `use cache`, Server Actions ni runtime Edge, por lo que esos avisos no aplicaban. El nivel "crítico" nominal sobrestima el riesgo efectivo, pero se corrige igual).
+  - `zod` 4.4.3 → 4.6.7 (agotamiento de memoria con colecciones grandes; afecta a la validación de la API pública).
+  - `sharp` 0.34.5 → 0.35.6 y `postcss` 8.4.31/8.5.15 → 8.5.23/8.5.34 (dependencias de `next`/Tailwind), `source-map-js` 1.2.1 → 1.3.0, `nanoid`, `brace-expansion`, `baseline-browser-mapping`.
+  - Solo desarrollo: `@tailwindcss/postcss`/`tailwindcss` 4.3.1 → 4.3.5, `typescript-eslint` 8.61.1 → 8.74.0, `cross-spawn` (crítica solo en Windows al invocar `.bat`) 7.0.6 → 7.1.2, `js-yaml`, `minimatch`, `browserslist`.
+  - `uuid` (vía `exceljs`): `overrides: { "uuid": "^11.1.1" }`. La corrección de `npm audit fix --force` bajaba `exceljs` a 3.4.0 (cambio mayor). La vulnerabilidad afecta a `uuid` v3/v5/v6 con buffer; `exceljs` solo usa `v4()` sin buffer, por lo que no era explotable, y el override mantiene el mismo API (CJS). Comprobado con un libro Excel con formato condicional (la única ruta que usa `uuid`).
+- **Validación:** `npm test` 254/254 (250 previas + 4 nuevas en `tests/dependencies.test.ts`: Excel, `uuid`, `zod`, PDF); `npm run build` correcto; `npx tsc --noEmit` mantiene exactamente los **14 errores históricos** (mismo conjunto de archivos; ninguno nuevo); `git diff --check` limpio. Servidor de producción local: `health` 200, `availability` 200, solicitud inválida 400, `/panel` redirige a `/login`, `/api/me` sin sesión 401. Sin escrituras ni correos.
+- **Override de `uuid` — revisar en cada actualización de `exceljs`:** `overrides.uuid = ^11.1.1` fuerza una versión mayor distinta de la que declara `exceljs` (8.x). Al actualizar `exceljs` a una versión que ya dependa de `uuid` ≥ 11.1.1, **retirar el override** y volver a ejecutar `npm audit` y `tests/dependencies.test.ts`.
+- **Binarios de Vercel:** el lockfile contiene las variantes Linux de `next` (swc), `sharp`, `lightningcss` y `@tailwindcss/oxide` en las versiones nuevas.
+- **No verificado aquí (requiere Preview con sesión):** login, dashboard, reservas, calendario, huéspedes, empresas, pagos, cotizaciones y PDF reales, menús y exportación Excel contra datos reales. Pauta en el informe de H-02.
+- **Mantenimiento futuro (no son vulnerabilidades activas):** desfase de versiones menores (`@supabase/supabase-js`, `resend`, `recharts`, `@react-pdf/renderer`) y mayores (`eslint` 10, `typescript` 7, `lucide-react` 1.x, `@supabase/ssr` 0.12): fuera del alcance de H-02. Next.js avisa de que la convención `middleware` está obsoleta a favor de `proxy` (**migración futura de `middleware` a `proxy`**; el aviso ya existía). `/manifest.json` redirige a `/login` sin sesión por el matcher del middleware (comportamiento previo, no tocado).
 
 ---
 
