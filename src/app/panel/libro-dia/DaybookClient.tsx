@@ -6,6 +6,7 @@ import { DaybookEntry } from "@/lib/data/daybook";
 import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
+import CheckoutDocDialog, { parseDocPending, type CheckoutDocInfo } from "@/components/docs/CheckoutDocDialog";
 import { Users, Clock, LogIn, LogOut, Coffee, FileText, CheckSquare, Pencil, Save, X, ExternalLink, CheckCircle } from "lucide-react";
 
 type Props = {
@@ -29,7 +30,9 @@ export default function DaybookClient({ initialDate, entries }: Props) {
     };
 
     // --- ACCIONES DE ESTADO (Check-in / Check-out) ---
-    const updateStatus = async (id: number, newStatus: string, actionName: string) => {
+    // LB-EMP-02A: si el servidor responde «documentacion_pendiente», se pide revisión y observación antes de repetir el check-out.
+    const [docPending, setDocPending] = useState<CheckoutDocInfo | null>(null);
+    const updateStatus = async (id: number, newStatus: string, actionName: string, docReview?: { acknowledged: true; justification: string }) => {
         if (updatingMap[id]) return;
 
         setUpdatingMap(prev => ({ ...prev, [id]: true }));
@@ -39,11 +42,17 @@ export default function DaybookClient({ initialDate, entries }: Props) {
             const res = await fetch(`/api/reservations/${id}/status`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ status: newStatus })
+                body: JSON.stringify(docReview ? { status: newStatus, doc_review: docReview } : { status: newStatus })
             });
 
             if (!res.ok) {
                 const err = await res.json();
+                const pending = parseDocPending(id, res.status, err);
+                if (pending) {
+                    toast.dismiss(toastId);
+                    setDocPending(pending);
+                    return;
+                }
                 if (err.error === "habitacion_ocupada") {
                     throw new Error("La habitación ya tiene una reserva en esas fechas; no se puede cambiar el estado.");
                 }
@@ -51,6 +60,8 @@ export default function DaybookClient({ initialDate, entries }: Props) {
             }
 
             toast.success(`${actionName} completado`, { id: toastId });
+            const okBody = await res.json().catch(() => null);
+            if (okBody?.doc_verification) toast.warning(okBody.doc_verification === "pendiente" ? "La documentación del check-out NO pudo comprobarse (fallo técnico). Quedó como «verificación pendiente» en el dashboard." : "La documentación del check-out NO pudo comprobarse ni dejarse registrada como pendiente. Avise a soporte y revise los documentos de esta reserva.", { duration: 15000 });
             router.refresh();
         } catch (e: any) {
             console.error(e);
@@ -418,6 +429,18 @@ export default function DaybookClient({ initialDate, entries }: Props) {
                 </div>
 
             </div>
+            {docPending && (
+                <CheckoutDocDialog
+                    info={docPending}
+                    busy={!!updatingMap[docPending.reservationId]}
+                    onCancel={() => setDocPending(null)}
+                    onConfirm={async (review) => {
+                        const id = docPending.reservationId;
+                        setDocPending(null);
+                        await updateStatus(id, "checked_out", "Check-out", review);
+                    }}
+                />
+            )}
         </div>
     );
 }

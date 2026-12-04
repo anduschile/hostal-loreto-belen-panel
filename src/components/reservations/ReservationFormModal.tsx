@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { Reservation, Guest, HostalRoom } from "@/types/hostal";
 import { differenceInDays, parseISO } from "date-fns";
+import CheckoutDocDialog, { parseDocPending, type CheckoutDocInfo } from "@/components/docs/CheckoutDocDialog";
 
 type Props = {
     isOpen: boolean;
@@ -350,7 +351,7 @@ export default function ReservationFormModal({
             }
             setFormCheckIn(r.check_in);
             setFormCheckOut(r.check_out);
-            setFormStatus(r.status);
+            setFormStatus(r.status); setHistoricalNeeded(false); setHistoricalReason("");
             setFormTotalPrice(String(r.total_price));
 
             if (r.companions_json && Array.isArray(r.companions_json)) {
@@ -418,7 +419,7 @@ export default function ReservationFormModal({
             setFormGuestEmail("");
             setFormCompanyId("");
             setCompanySearch("");
-            setFormStatus("pending");
+            setFormStatus("pending"); setHistoricalNeeded(false); setHistoricalReason("");
             setFormTotalPrice("");
             setFormNotes("");
             setFormAdults(1);
@@ -586,6 +587,14 @@ export default function ReservationFormModal({
 
     // Internal function to save the reservation and optionally update guest
     // Returns { ok: boolean, reservationId?: number, error?: string }
+    // LB-EMP-02A: revisión documental del check-out (el servidor responde 409 «documentacion_pendiente» si faltan documentos).
+    const [docPending, setDocPending] = useState<CheckoutDocInfo | null>(null);
+    // LB-EMP: ingreso histórico (estadía ya finalizada creada directamente en «Check-out»). El campo aparece cuando el servidor lo exige
+    // (control documental habilitado); con la bandera apagada el servidor nunca lo pide y el formulario no cambia.
+    const [historicalNeeded, setHistoricalNeeded] = useState(false);
+    const [historicalReason, setHistoricalReason] = useState("");
+    const docReviewRef = useRef<{ acknowledged: true; justification: string } | null>(null);
+
     const handleSaveInternal = async (): Promise<{ ok: boolean, reservationId?: number, data?: any, error?: string }> => {
         // Validation
         if (formFulfillmentType === "INTERNAL") {
@@ -617,6 +626,7 @@ export default function ReservationFormModal({
             total_price: Number(formTotalPrice) || 0,
             notes: notesToSend || null,
             companions_json: formCompanions.length > 0 ? formCompanions : null,
+            ...(!reservationToEdit && formStatus === "checked_out" && historicalReason.trim() ? { historical_entry: { reason: historicalReason.trim() } } : {}),
             invoice_status: formInvoiceStatus,
             invoice_number: formInvoiceNumber || null,
             invoice_notes: formInvoiceNotes || null,
@@ -678,8 +688,9 @@ export default function ReservationFormModal({
                 res = await fetch("/api/reservations", {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id: rAny.id, ...payload }),
+                    body: JSON.stringify({ id: rAny.id, ...payload, ...(docReviewRef.current ? { doc_review: docReviewRef.current } : {}) }),
                 });
+                docReviewRef.current = null;
             } else {
                 res = await fetch("/api/reservations", {
                     method: "POST",
@@ -689,6 +700,15 @@ export default function ReservationFormModal({
             }
 
             const data = await res.json();
+            if (!reservationToEdit && res.status === 409 && (data?.code === "checkout_directo_no_permitido" || data?.code === "historico_fecha_invalida")) {
+                if (data.code === "checkout_directo_no_permitido") setHistoricalNeeded(true);
+                return { ok: false, error: data.message || data.error };
+            }
+            const pendingDocs = reservationToEdit ? parseDocPending(Number(rAny.id), res.status, data) : null;
+            if (pendingDocs) {
+                setDocPending(pendingDocs);
+                return { ok: false, error: "documentacion_pendiente" };
+            }
             if (res.status === 409 && data?.error === "habitacion_ocupada") {
                 // Cambió algo entre la consulta y el guardado: se muestra el mismo pop-up y el formulario sigue abierto.
                 const list = Array.isArray(data.conflicts) ? data.conflicts : [];
@@ -706,6 +726,7 @@ export default function ReservationFormModal({
             // Assuming data.data is the reservation object with an ID.
             const savedId = reservationToEdit ? rAny.id : (data.data?.id || data.id); // Adjust based on your API response structure
 
+            if (data?.doc_verification) toast.warning(data.doc_verification === "pendiente" ? "La documentación del check-out NO pudo comprobarse (fallo técnico). Quedó como «verificación pendiente» en el dashboard." : "La documentación del check-out NO pudo comprobarse ni dejarse registrada como pendiente. Avise a soporte y revise los documentos de esta reserva.", { duration: 15000 });
             return { ok: true, reservationId: Number(savedId), data: data };
 
         } catch (error: any) {
@@ -735,7 +756,7 @@ export default function ReservationFormModal({
         }
 
         if (!result.ok) {
-            if (result.error === "habitacion_ocupada") toast.dismiss(toastId);
+            if (result.error === "habitacion_ocupada" || result.error === "documentacion_pendiente") toast.dismiss(toastId);
             else toast.error(result.error, { id: toastId });
             setIsSubmitting(false);
             submitLockRef.current = false;
@@ -1552,6 +1573,15 @@ export default function ReservationFormModal({
                                     <option value="blocked">🚫 Bloqueada</option>
                                 </select>
 
+                                {!reservationToEdit && historicalNeeded && formStatus === "checked_out" && (
+                                    <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="historical-entry">
+                                        <label htmlFor="historical-reason" className="block text-xs font-bold text-amber-900 uppercase mb-1">Motivo del ingreso histórico (obligatorio, 10 a 300 caracteres)</label>
+                                        <textarea id="historical-reason" value={historicalReason} maxLength={300} rows={2} onChange={(e) => setHistoricalReason(e.target.value)}
+                                            className="w-full border border-amber-300 p-2 rounded-lg bg-white" placeholder="Ej.: estadía anterior al sistema, regularizada con la empresa" />
+                                        <p className="mt-1 text-xs text-amber-900">{historicalReason.trim().length}/300 · Solo para estadías ya finalizadas (salida anterior a hoy). Queda registrado con su usuario y fecha y la documentación pendiente sigue en seguimiento. Para quien se retira hoy use el check-out normal.</p>
+                                    </div>
+                                )}
+
                                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
                                     Fuente
                                 </label>
@@ -1726,6 +1756,18 @@ export default function ReservationFormModal({
             </div >
 
             {/* POP-UP: HABITACIÓN OCUPADA */}
+            {docPending && (
+                <CheckoutDocDialog
+                    info={docPending}
+                    busy={isSubmitting}
+                    onCancel={() => setDocPending(null)}
+                    onConfirm={(review) => {
+                        docReviewRef.current = review;
+                        setDocPending(null);
+                        void handleSubmit();
+                    }}
+                />
+            )}
             {showOverlapModal && overlapConflicts.length > 0 && (
                 <div className="fixed inset-0 bg-black/70 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true">
                     <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">

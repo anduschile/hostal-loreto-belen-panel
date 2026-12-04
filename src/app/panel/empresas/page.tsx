@@ -4,7 +4,10 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
-import { Plus, Edit2, Search, Building2, CheckCircle2, XCircle, Loader2, X } from "lucide-react";
+import { Plus, Edit2, Search, Building2, CheckCircle2, XCircle, Loader2, X, FileCheck2 } from "lucide-react";
+import CompanyTermsModal from "@/components/docs/CompanyTermsModal";
+import { useDocControlEnabled } from "@/components/docs/DocFlag";
+import { can } from "@/lib/auth/permissions";
 import { toast } from "sonner";
 
 type Company = {
@@ -26,6 +29,8 @@ type Company = {
 export default function CompaniesPage() {
     const { user, role, loading: authLoading } = useAuth();
     const router = useRouter();
+    const docControl = useDocControlEnabled(); // LB-EMP-01A: condiciones por empresa (solo con el control documental activo)
+    const [termsCompany, setTermsCompany] = useState<{ id: number; name: string } | null>(null);
     const [companies, setCompanies] = useState<Company[]>([]);
     const [loadingData, setLoadingData] = useState(true);
 
@@ -224,6 +229,16 @@ export default function CompaniesPage() {
                                             >
                                                 {c.is_active ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
                                             </button>
+                                            {docControl && (
+                                                <button
+                                                    onClick={() => setTermsCompany({ id: c.id, name: c.name })}
+                                                    className="p-1.5 text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-md transition-colors"
+                                                    title="Condiciones comerciales y documentales"
+                                                    aria-label={`Condiciones de ${c.name}`}
+                                                >
+                                                    <FileCheck2 size={16} />
+                                                </button>
+                                            )}
                                             <button
                                                 onClick={() => handleOpenEdit(c)}
                                                 className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
@@ -241,6 +256,10 @@ export default function CompaniesPage() {
                         <div className="p-10 text-center text-gray-500">No hay empresas registradas.</div>
                     )}
                 </div>
+            )}
+
+            {termsCompany && (
+                <CompanyTermsModal company={termsCompany} canEdit={can(role, "companies:terms")} onClose={() => setTermsCompany(null)} />
             )}
 
             {/* Modal */}

@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Trash2, Edit2 } from "lucide-react";
+import Link from "next/link";
+import { Trash2, Edit2, FileCheck2 } from "lucide-react";
 import ReservationFormModal from "@/components/reservations/ReservationFormModal";
 import { HostalRoom, Guest } from "@/types/hostal";
 import { formatSantiagoShort } from "@/lib/public-api/format";
@@ -35,6 +36,7 @@ type Props = {
     rooms: HostalRoom[];
     guests: Guest[];
     highlightCode?: string | null; // solicitud a resaltar (enlace directo del correo)
+    docControl?: boolean; // LB-EMP-02A: control documental activo en el servidor (muestra el acceso a «Documentos»)
 };
 
 function parseDateSafe(value: string | undefined): Date | null {
@@ -49,7 +51,7 @@ function overlapsRange(res: Reservation, from: string, to: string): boolean {
     return stayOverlapsRange(res.check_in, res.check_out, from, to);
 }
 
-export default function ReservasList({ initialReservations, from: activeFrom, to: activeTo, rooms, guests, highlightCode }: Props) {
+export default function ReservasList({ initialReservations, from: activeFrom, to: activeTo, rooms, guests, highlightCode, docControl }: Props) {
     const router = useRouter();
     const [from, setFrom] = useState<string>(activeFrom);
     const [to, setTo] = useState<string>(activeTo);
@@ -285,6 +287,16 @@ export default function ReservasList({ initialReservations, from: activeFrom, to
                                     </div>
 
                                     <div className="flex gap-2">
+                                        {docControl && (res as { company_id?: number | null }).company_id && ["confirmed", "checked_in", "checked_out"].includes(String(res.status)) && (
+                                            <Link
+                                                href={`/panel/documentos?reserva=${res.id}`}
+                                                className="text-emerald-700 hover:bg-emerald-50 rounded-full p-1 flex items-center justify-center"
+                                                title="Documentos de respaldo de la empresa"
+                                                aria-label={`Documentos de la reserva ${res.code ?? res.id}`}
+                                            >
+                                                <FileCheck2 size={16} />
+                                            </Link>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => handleEdit(res)}
