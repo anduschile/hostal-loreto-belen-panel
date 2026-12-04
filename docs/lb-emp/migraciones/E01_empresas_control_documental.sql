@@ -683,6 +683,12 @@ revoke all on function public.hostal_emp_set_company_terms(bigint,jsonb,jsonb,te
   public.hostal_emp_checkout_review(bigint,boolean,text,text), public.hostal_emp_doc_control(date,integer,integer),
   public.hostal_emp_mark_verification_pending(bigint,text,text), public.hostal_emp_verify_pending(bigint,text), public.hostal_emp_pending_verifications(integer,integer)
   from public, anon, authenticated;
+-- En Supabase los privilegios por defecto del esquema public conceden EXECUTE a service_role sobre toda función nueva
+-- (ALTER DEFAULT PRIVILEGES de postgres/supabase_admin). Revocar a PUBLIC/anon/authenticated NO lo retira: hay que revocarlo
+-- expresamente. Las 8 funciones internas solo las invocan los triggers y las RPC SECURITY DEFINER (que corren como dueño).
+revoke all on function public.hostal_emp_events_append_only(), public.hostal_emp_snapshot_trg(), public.hostal_emp_archive_on_delete_trg(), public.hostal_emp_snapshot_reservation(bigint,text,text),
+  public.hostal_emp_company_groups(bigint), public.hostal_emp_clean_groups(jsonb), public.hostal_emp_ver_state(bigint), public.hostal_emp_resolve_verification(bigint,bigint,jsonb,text)
+  from service_role;
 grant execute on function public.hostal_emp_set_company_terms(bigint,jsonb,jsonb,text), public.hostal_emp_add_doc_ref(bigint,text,text,date,text,bigint,text,text),
   public.hostal_emp_invalidate_doc_ref(bigint,text,text), public.hostal_emp_adjust_reservation_terms(bigint,boolean,boolean,jsonb,text,text,text),
   public.hostal_emp_incorporate_historical(bigint,text), public.hostal_emp_resolve_company_change(bigint,text,text,text),

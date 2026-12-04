@@ -76,6 +76,7 @@ ${r.stderr}`); process.exit(1); }
 admin(`drop database if exists ${dbName} with (force)`);
 admin(`create database ${dbName}`);
 run(join(dir, "00_base.sql"), "base aislada + datos ficticios (réplica del esquema actual de producción)");
+run(join(dir, "01_privilegios_supabase.sql"), "privilegios por defecto de Supabase replicados (service_role ejecuta toda función nueva salvo revocación expresa)");
 run(join(dir, "05_legacy_seed.sql"), "datos históricos ficticios");
 run(join(seg, "01_rls_cotizaciones.sql"), "migración 01 (SEG-03B) ya aplicada en producción: se replica");
 run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD A: esquema actual de producción SIN E01, código con la bandera apagada");

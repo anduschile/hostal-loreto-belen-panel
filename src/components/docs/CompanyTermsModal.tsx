@@ -8,7 +8,7 @@ import { KIND_LABEL, REQUIRABLE_KINDS, describeGroups, type RequirableKind } fro
 // LB-EMP-01A — Condiciones comerciales y administrativas de UNA empresa (por id). Solo superadmin modifica; recepción consulta.
 type Terms = {
     internal_quote: boolean; send_quote_to_client: boolean; direct_booking: boolean; pending_roster_allowed: boolean; ceco_required: boolean; ceco_mode: "reserva" | "pasajero"; doc_tracking: boolean;
-    notes: string | null; groups: string[][]; version: number | null; configured: boolean;
+    notes: string | null; groups: string[][]; version: number | null; updated_at?: string | null; configured: boolean;
 };
 const FLAGS: { key: keyof Pick<Terms, "internal_quote" | "send_quote_to_client" | "direct_booking" | "pending_roster_allowed" | "ceco_required" | "doc_tracking">; label: string; hint: string }[] = [
     { key: "internal_quote", label: "Genera cotización interna", hint: "Se prepara una cotización interna para sus reservas corporativas directas (próxima intervención; hoy solo se registra la condición)." },
@@ -44,7 +44,8 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
     const setGroup = (gi: number, kind: RequirableKind, on: boolean) => setT((cur) => {
         if (!cur) return cur;
         const groups = cur.groups.map((g) => [...g]);
-        groups[gi] = on ? [...new Set([...groups[gi], kind])] : groups[gi].filter((k) => k !== kind);
+        const current = groups[gi] ?? [];   // la fila «Nuevo grupo» aún no existe en cur.groups
+        groups[gi] = on ? [...new Set([...current, kind])] : current.filter((k) => k !== kind);
         return { ...cur, groups: groups.filter((g) => g.length > 0) };
     });
 
@@ -73,7 +74,7 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
         if (!t) return;
         setSaving(true);
         try {
-            const { version, configured, ...body } = t; void version; void configured;
+            const { version, configured, updated_at, ...body } = t; void version; void configured; void updated_at;   // el PUT es estricto: solo los campos editables
             const res = await fetch(`/api/companies/${company.id}/terms`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
             const j = await res.json().catch(() => ({}));
             if (!res.ok || j.ok === false) throw new Error(j.error || "No se pudo guardar");

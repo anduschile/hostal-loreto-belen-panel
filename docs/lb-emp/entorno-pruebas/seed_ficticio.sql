@@ -31,9 +31,26 @@ insert into _r values
   ('PRB-004','checked_out',-9,-7, '103','FICT-004','Empresa Ficticia Norte S.A.',1,'manual'),          -- finalizada
   ('PRB-005','salida',    -12,-10,'202','FICT-005','Constructora Ficticia Sur Ltda.',1,'manual'),     -- estado heredado equivalente a checked_out
   ('PRB-006','pending',     0, 2, '301','FICT-001','Empresa Ficticia Norte S.A.',2,'web'),            -- solicitud web: fuera del control
-  ('PRB-007','confirmed',   0, 4, '103','FICT-002',null,1,'manual');                                   -- particular, sin empresa
+  ('PRB-007','confirmed',   0, 4, '103','FICT-002',null,1,'manual'),                                   -- particular, sin empresa
+  ('PRB-008','checked_in', -3, 1, '102','FICT-003','Servicios Ficticios del Este SpA',1,'manual'),     -- alojada, sale mañana (alerta de salida próxima)
+  ('PRB-009','checked_in', -1, 2, '202','FICT-004','Empresa Ficticia Norte S.A.',2,'manual'),          -- alojada, sale en 2 días, 2 pasajeros
+  ('PRB-010','confirmed',   5, 8, '301','FICT-005','Constructora Ficticia Sur Ltda.',4,'manual');      -- futura, 4 pasajeros
 insert into public.hostal_reservations (code, status, check_in, check_out, adults, children, room_id, guest_id, company_id, fulfillment_type, source, invoice_status)
-select r.code, r.estado, current_date + r.ci, current_date + r.co, r.adultos, 0,
+select r.code, r.estado, (timezone('America/Punta_Arenas', now())::date) + r.ci, (timezone('America/Punta_Arenas', now())::date) + r.co, r.adultos, 0,
        (select id from public.hostal_rooms where code = r.hab), (select id from public.hostal_guests where document_number = r.huesped),
        (select id from public.hostal_companies where name = r.empresa), 'INTERNAL', r.fuente, 'pending'
 from _r r;
+
+-- Acompañantes: uno identificado (guest_id) y uno pendiente (solo nombre), según el formato de companions_json
+update public.hostal_reservations set companions_json = jsonb_build_array(
+  jsonb_build_object('guest_id', (select id from public.hostal_guests where document_number='FICT-005'), 'name', 'Persona Ficticia Cinco'),
+  jsonb_build_object('name', 'Acompañante Pendiente Ficticio'))
+where code = 'PRB-002';
+update public.hostal_reservations set companions_json = jsonb_build_array(
+  jsonb_build_object('name', 'Acompañante Pendiente Dos Ficticio'))
+where code = 'PRB-009';
+update public.hostal_reservations set companions_json = jsonb_build_array(
+  jsonb_build_object('guest_id', (select id from public.hostal_guests where document_number='FICT-002'), 'name', 'Persona Ficticia Dos'),
+  jsonb_build_object('guest_id', (select id from public.hostal_guests where document_number='FICT-003'), 'name', 'Persona Ficticia Tres'),
+  jsonb_build_object('name', 'Acompañante Pendiente Tres Ficticio'))
+where code = 'PRB-010';

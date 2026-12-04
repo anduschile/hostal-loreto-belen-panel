@@ -1,0 +1,32 @@
+import {abrir,login,shot,rest,chk,resId} from "./lib.mjs";
+const b=await abrir(); const {ctx,page}=await login(b,"superadmin"); const U="http://localhost:3100";
+const errs=[]; page.on("pageerror",e=>errs.push(e.message));
+await page.waitForTimeout(2500);
+const hoy=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Punta_Arenas"}).format(new Date());
+const add=(d,n)=>{const x=new Date(d+"T12:00:00Z"); x.setUTCDate(x.getUTCDate()+n); return x.toISOString().slice(0,10);};
+const api=(m,u,body)=>page.evaluate(async([m,u,body])=>{const r=await fetch(u,{method:m,headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined}); let j={}; try{j=await r.json()}catch{} return {s:r.status,j};},[m,U+u,body]);
+const dm=async(code)=>{ const id=await resId(code); await page.goto(`${U}/panel/documentos?reserva=${id}`); await page.waitForSelector('section[aria-label="Documentos de la reserva"]'); return id; };
+async function reg(tipo,ref,alcance="Toda la reserva"){ await page.selectOption('form select >> nth=0',{label:tipo}); await page.selectOption('form select >> nth=1',{label:alcance}); await page.fill('form input[maxlength="80"]',ref); await page.click('form button:has-text("Registrar")'); await page.waitForSelector(`td:has-text("${ref}")`); await page.waitForTimeout(500); }
+const id10=await resId("PRB-010"); const row=(await rest(`hostal_reservations?id=eq.${id10}&select=*`))[0];
+await dm("PRB-010");
+await page.fill('[data-testid=company-review-banner] input',"cambio de empresa verificado con la nueva empresa");
+await page.click('button:has-text("Aplicar las condiciones de la empresa actual")'); await page.waitForTimeout(2500); await page.reload(); await page.waitForSelector('section[aria-label="Documentos de la reserva"]');
+chk(!(await page.locator('[data-testid=company-review-banner]').count()),"cambio de empresa resuelto: desaparece la revisión pendiente (persiste tras recargar)");
+const txt=await page.locator('section[aria-label="Documentos de la reserva"]').innerText(); console.log(txt.slice(0,600));
+chk(/OC y HES/.test(txt),"PRB-010 pasa a las condiciones de la nueva empresa (OC y HES)");
+await shot(page,"cambio_empresa__resuelto");
+// --- Ingreso histórico
+const base={room_id:row.room_id,guest_id:row.guest_id,company_id:1,total_price:0,adults:1,children:0,source:"manual",fulfillment_type:"INTERNAL",invoice_status:"pending",status:"checked_out"};
+const hist={...base,room_id:6===0?0:(await rest("hostal_rooms?code=eq.202&select=id"))[0].id,check_in:add(hoy,-20),check_out:add(hoy,-18)};
+let r=await api("POST","/api/reservations",hist); console.log(r.s,JSON.stringify(r.j).slice(0,200));
+chk(r.s===409 && r.j.code==="checkout_directo_no_permitido","crear directamente en check-out sin motivo: rechazado (409 checkout_directo_no_permitido)");
+r=await api("POST","/api/reservations",{...hist,historical_entry:{reason:"ingreso de estadía antigua (prueba)"}}); console.log(r.s,JSON.stringify(r.j).slice(0,200));
+chk(r.s===200 && r.j.ok,"ingreso histórico permitido con salida anterior a hoy y motivo");
+const code=r.j.data?.code; const rid=r.j.data?.id;
+const ev=await rest(`hostal_emp_events?reservation_id=eq.${rid}&select=event,detail`); console.log(JSON.stringify(ev).slice(0,300));
+chk(ev.some(e=>/hist/.test(e.event)),"el ingreso histórico queda registrado con su motivo en el historial");
+r=await api("POST","/api/reservations",{...hist,check_in:add(hoy,-2),check_out:hoy,historical_entry:{reason:"intento con salida de hoy (prueba)"}});
+chk(r.s===409 && r.j.code==="historico_fecha_invalida","salida de HOY como histórica: rechazada (debe usar check-out normal)");
+r=await api("POST","/api/reservations",{...hist,check_in:add(hoy,1),check_out:add(hoy,3),historical_entry:{reason:"intento con salida futura (prueba)"}});
+chk(r.s===409 && r.j.code==="historico_fecha_invalida","salida FUTURA como histórica: rechazada");
+console.log("pageerrors",errs.length); await b.close();
