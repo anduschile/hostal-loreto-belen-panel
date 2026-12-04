@@ -11,13 +11,13 @@ type Passenger = { guest_id: number; name: string; titular: boolean };
 type Ref = { id: number; kind: DocKind; category: DocCategory; reference: string; doc_date: string | null; origin: DocOrigin; status: "vigente" | "invalidado"; guest_id: number | null; notes: string | null; created_by: string | null; invalid_reason: string | null; invalidated_by: string | null };
 type Data = {
     reservation: { id: number; code: string | null; status: string; check_in: string; check_out: string; company_id: number | null; company_name: string | null; guest_name: string | null; room_code: string | null; invoice_status: string | null; passengers: Passenger[] };
-    terms: null | { origin: string; tracking: boolean; ceco_required: boolean; required_groups: string[][]; snapshot_at: string; adjusted_at: string | null; adjust_reason: string | null; company_terms_version: number | null };
-    missing: { tracked: boolean; commercial_missing: string[][]; ceco_missing: boolean; tax_pending: boolean };
+    terms: null | { origin: string; tracking: boolean; ceco_required: boolean; ceco_mode: "reserva" | "pasajero"; company_id: number; required_groups: string[][]; snapshot_at: string; adjusted_at: string | null; adjust_reason: string | null; company_terms_version: number | null };
+    missing: { tracked: boolean; commercial_missing: string[][]; ceco_missing: boolean; tax_pending: boolean; company_review: boolean; ceco_mode: "reserva" | "pasajero"; ceco_missing_guests: number[]; ceco_unidentified: number; ceco_orphan_refs: number };
     refs: Ref[];
     can: { adjust: boolean };   // lo decide el servidor según el rol (la ruta lo vuelve a exigir)
     verification_pending: boolean;
 };
-const ORIGIN_NAME: Record<string, string> = { alta: "alta de la reserva", cambio_empresa: "cambio de empresa", revision_historica: "revisión histórica" };
+const ORIGIN_NAME: Record<string, string> = { alta: "alta de la reserva", cambio_empresa: "cambio de empresa", revision_historica: "revisión histórica", incorporacion_vigente: "incorporación supervisada de estadías vigentes" };
 
 async function api(url: string, method: string, body?: unknown) {
     const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -39,7 +39,8 @@ export default function DocManager({ reservationId }: { reservationId: number })
     const [invalidating, setInvalidating] = useState<number | null>(null);
     const [reason, setReason] = useState("");
     const [showAdjust, setShowAdjust] = useState(false);
-    const [adj, setAdj] = useState({ tracking: true, ceco: false, groups: "", reason: "" });
+    const [adj, setAdj] = useState({ tracking: true, ceco: false, cecoMode: "reserva" as "reserva" | "pasajero", groups: "", reason: "" });
+    const [chReason, setChReason] = useState("");
 
     const load = useCallback(async () => {
         try { setError(null); setData((await api(`/api/reservations/${reservationId}/documents`, "GET")).data); }
@@ -75,6 +76,22 @@ export default function DocManager({ reservationId }: { reservationId: number })
                 </div>
             )}
 
+            {missing.company_review && (
+                <div role="alert" className="rounded border border-indigo-300 bg-indigo-50 p-3 text-sm text-indigo-950 space-y-2" data-testid="company-review-banner">
+                    <p><strong>Cambio de empresa: revisión pendiente.</strong> Esta reserva ya tenía documentos registrados para otra empresa. Esos documentos se conservan con su empresa original, pero <b>no satisfacen</b> los requisitos de la empresa actual
+                        ({r.company_name ?? "sin empresa"}) y no se pueden registrar documentos nuevos hasta resolverlo.</p>
+                    <div className="flex flex-wrap items-end gap-2">
+                        <label className="flex-1 min-w-56">Motivo (mínimo 10 caracteres)
+                            <input value={chReason} onChange={(e) => setChReason(e.target.value)} maxLength={300} className="mt-1 w-full border rounded px-2 py-1.5 bg-white" />
+                        </label>
+                        <button disabled={busy || chReason.trim().length < 10 || !r.company_id} onClick={() => run(async () => { await api(`/api/reservations/${reservationId}/documents/company-change`, "POST", { action: "nuevas_condiciones", reason: chReason.trim() }); setChReason(""); }, "Cambio de empresa resuelto: rige la empresa actual")}
+                            className="rounded border border-indigo-500 bg-white px-3 py-1.5 text-indigo-900 hover:bg-indigo-100 disabled:opacity-50">Aplicar las condiciones de la empresa actual</button>
+                        {canAdjust && <button disabled={busy || chReason.trim().length < 10} onClick={() => run(async () => { await api(`/api/reservations/${reservationId}/documents/company-change`, "POST", { action: "sin_seguimiento", reason: chReason.trim() }); setChReason(""); }, "Operación sin seguimiento documental")}
+                            className="rounded border border-amber-600 bg-white px-3 py-1.5 text-amber-900 hover:bg-amber-100 disabled:opacity-50">Retirar el seguimiento (solo superadmin)</button>}
+                    </div>
+                </div>
+            )}
+
             <div className="grid gap-3 md:grid-cols-2">
                 <div className="rounded border border-slate-200 p-3 text-sm">
                     <p className="font-medium mb-1">Condiciones acordadas para esta operación</p>
@@ -91,7 +108,7 @@ export default function DocManager({ reservationId }: { reservationId: number })
                         <ul className="space-y-0.5 text-slate-700">
                             <li>Seguimiento de salida: <b>{terms.tracking ? "activo" : "desactivado"}</b></li>
                             <li>Documentos requeridos: <b>{describeGroups(terms.required_groups)}</b></li>
-                            <li>CECO: <b>{terms.ceco_required ? "requerido" : "no requerido"}</b></li>
+                            <li>CECO: <b>{terms.ceco_required ? (terms.ceco_mode === "pasajero" ? "requerido por cada pasajero" : "requerido (uno para la reserva)") : "no requerido"}</b></li>
                             <li className="text-xs text-slate-500">Copiadas de la empresa por {ORIGIN_NAME[terms.origin] ?? terms.origin} (versión {terms.company_terms_version ?? "—"}); un cambio posterior en la empresa no las altera.</li>
                             {terms.adjusted_at && <li className="text-xs text-amber-800">Ajustadas con justificación: «{terms.adjust_reason}»</li>}
                         </ul>
@@ -100,10 +117,17 @@ export default function DocManager({ reservationId }: { reservationId: number })
                 <div className="rounded border border-slate-200 p-3 text-sm">
                     <p className="font-medium mb-1">Estado documental</p>
                     {!missing.tracked ? <p className="text-slate-600">Sin seguimiento documental.</p> : (
-                        (missing.commercial_missing.length || missing.ceco_missing)
-                            ? <p className="text-red-800" data-testid="faltan">Falta: <b>{describeMissing(missing.commercial_missing, missing.ceco_missing)}</b></p>
+                        (missing.commercial_missing.length || missing.ceco_missing || missing.company_review)
+                            ? <p className="text-red-800" data-testid="faltan">Falta: <b>{describeMissing(missing.commercial_missing, missing.ceco_missing, { companyReview: missing.company_review, cecoGuests: missing.ceco_missing_guests?.length, cecoUnidentified: missing.ceco_unidentified })}</b></p>
                             : <p className="text-emerald-800" data-testid="completo">Documentación comercial completa.</p>
                     )}
+                    {missing.tracked && missing.ceco_mode === "pasajero" && (missing.ceco_missing_guests?.length > 0 || missing.ceco_unidentified > 0) && (
+                        <ul className="mt-1 text-xs text-red-800 list-disc pl-4" data-testid="ceco-faltantes">
+                            {missing.ceco_missing_guests.map((g) => <li key={g}>CECO pendiente: {nameOf(g)}</li>)}
+                            {missing.ceco_unidentified > 0 && <li>{missing.ceco_unidentified} acompañante(s) sin identificar: identifíquelos en la reserva para poder asociarles un CECO (no se vincula por nombre).</li>}
+                        </ul>
+                    )}
+                    {missing.tracked && missing.ceco_orphan_refs > 0 && <p className="mt-1 text-xs text-slate-500">{missing.ceco_orphan_refs} CECO de pasajeros que ya no pertenecen a la reserva se conservan, pero no cubren a los actuales.</p>}
                     <p className="mt-2 text-slate-700"><span className="font-medium">Situación tributaria (aparte):</span> {r.invoice_status === "invoiced" ? "facturada" : "pendiente de facturar"}. Registrar documentos aquí no factura ni modifica montos.</p>
                 </div>
             </div>
@@ -167,7 +191,7 @@ export default function DocManager({ reservationId }: { reservationId: number })
                 <label className="md:col-span-5">Observaciones
                     <input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} className="mt-1 w-full border rounded px-2 py-1.5" />
                 </label>
-                <div className="flex items-end"><button disabled={busy || !reference.trim()} className="w-full rounded bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Registrar</button></div>
+                <div className="flex items-end"><button disabled={busy || !reference.trim() || missing.company_review} className="w-full rounded bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Registrar</button></div>
                 <p className="md:col-span-6 text-xs text-slate-500">Procedencia: {ORIGIN_LABEL[defaultOrigin(kind)]}. Solo se registran referencias (sin archivos). Una cotización no sustituye un documento recibido de la empresa. Guías de despacho: solo referencia externa; este sistema no las emite.</p>
             </form>
 
@@ -178,6 +202,12 @@ export default function DocManager({ reservationId }: { reservationId: number })
                         <div className="mt-2 grid gap-2 md:grid-cols-4 rounded border border-amber-300 bg-amber-50 p-3">
                             <label className="flex items-center gap-2"><input type="checkbox" checked={adj.tracking} onChange={(e) => setAdj({ ...adj, tracking: e.target.checked })} /> Seguimiento activo</label>
                             <label className="flex items-center gap-2"><input type="checkbox" checked={adj.ceco} onChange={(e) => setAdj({ ...adj, ceco: e.target.checked })} /> CECO requerido</label>
+                            <label>CECO
+                                <select value={adj.cecoMode} onChange={(e) => setAdj({ ...adj, cecoMode: e.target.value as "reserva" | "pasajero" })} className="mt-1 w-full border rounded px-2 py-1.5">
+                                    <option value="reserva">Uno para la reserva</option>
+                                    <option value="pasajero">Uno por pasajero</option>
+                                </select>
+                            </label>
                             <label className="md:col-span-2">Grupos (ej.: <code>oc,hes;confirmacion_empresa</code> = «OC o HES» y «Confirmación»; vacío = ninguno)
                                 <input value={adj.groups} onChange={(e) => setAdj({ ...adj, groups: e.target.value })} className="mt-1 w-full border rounded px-2 py-1.5" />
                             </label>
@@ -188,7 +218,7 @@ export default function DocManager({ reservationId }: { reservationId: number })
                                 const groups = adj.groups.split(";").map((g) => g.split(",").map((k) => k.trim()).filter(Boolean)).filter((g) => g.length);
                                 const bad = groups.flat().find((k) => !(REQUIRABLE_KINDS as readonly string[]).includes(k));
                                 if (bad) throw new Error(`Tipo no permitido en un requisito: ${bad}`);
-                                await api(`/api/reservations/${reservationId}/documents/terms`, "POST", { tracking: adj.tracking, ceco_required: adj.ceco, groups, reason: adj.reason.trim() });
+                                await api(`/api/reservations/${reservationId}/documents/terms`, "POST", { tracking: adj.tracking, ceco_required: adj.ceco, ceco_mode: adj.cecoMode, groups, reason: adj.reason.trim() });
                             }, "Requisitos ajustados")} className="w-full rounded bg-amber-700 px-3 py-2 font-semibold text-white disabled:opacity-50">Aplicar ajuste</button></div>
                         </div>
                     )}

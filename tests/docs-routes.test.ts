@@ -42,6 +42,8 @@ before(() => {
 
 const ctx = (id = "7") => ({ params: Promise.resolve({ id }) });
 const req = (method: string, body?: unknown) => new Request("http://x/api/test", { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+/** RPC paginada: devuelve las filas solo en la primera página (p_offset = 0) y luego vacío, como la base real. */
+const pages = (rows: any[]) => (args: any) => ({ data: args?.p_offset ? [] : rows, error: null });
 const rpcCalls = (name?: string) => calls.filter((c) => c.kind === "rpc" && (!name || c.name === name));
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -58,6 +60,8 @@ test("roles: housekeeping, inactivo y sin sesión no llegan a la base en NINGUNA
         ["reservations/[id]/documents", "GET", undefined], ["reservations/[id]/documents", "POST", { kind: "oc", reference: "OC-1" }],
         ["reservations/[id]/documents", "PATCH", { ref_id: 1, reason: "motivo válido" }], ["reservations/[id]/documents/terms", "POST", { tracking: true, ceco_required: false, groups: [], reason: "motivo suficiente" }],
         ["reservations/[id]/documents/historical", "POST", undefined], ["reservations/[id]/documents/verify", "POST", undefined], ["companies/[id]/terms", "GET", undefined],
+        ["reservations/[id]/documents/company-change", "POST", { action: "nuevas_condiciones", reason: "motivo suficiente aquí" }],
+        ["companies/[id]/terms/incorporate", "GET", undefined], ["companies/[id]/terms/incorporate", "POST", { expected: 1 }], ["docs/control", "GET", undefined],
         ["companies/[id]/terms", "PUT", { internal_quote: false, send_quote_to_client: false, direct_booking: false, pending_roster_allowed: false, ceco_required: false, doc_tracking: false, groups: [] }],
     ];
     for (const [path, method, body] of routes) {
@@ -175,7 +179,7 @@ test("ficha documental: reserva inexistente 404; con datos devuelve condiciones,
     // superadmin sí puede ajustar; y la ficha avisa si hay verificación pendiente (fallo técnico anterior)
     reset(); as("superadmin"); tables = { hostal_reservations: SUMMARY, hostal_reservation_doc_terms: { tracking: true, ceco_required: false, required_groups: [["oc"]] }, hostal_doc_refs: [] };
     rpcData = { hostal_emp_missing: { data: { tracked: true, commercial_missing: [], ceco_missing: false, tax_pending: true }, error: null },
-        hostal_emp_pending_verifications: { data: [{ reservation_id: 7, pending_since: "2026-12-03T12:00:00Z" }], error: null } };
+        hostal_emp_pending_verifications: pages([{ reservation_id: 7, pending_since: "2026-12-03T12:00:00Z" }]) };
     const sa = (await (await docs.GET(req("GET"), ctx())).json()).data;
     assert.deepEqual(sa.can, { adjust: true });
     assert.equal(sa.verification_pending, true);
@@ -310,4 +314,104 @@ test("SERVIDOR: PUT /api/reservations (formulario) también exige la revisión a
     reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; rpcData = PENDING;
     assert.equal((await reservations.PUT(req("PUT", { ...form, status: "checked_in" }), ctx())).status, 200);
     assert.equal(rpcCalls().length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Prompt 26: hallazgos de la revisión independiente
+// ---------------------------------------------------------------------------------------------------------------------------
+test("P26 PUT /api/reservations: cambiar la empresa Y registrar el check-out en la misma edición se rechaza (la comprobación debe corresponder al estado efectivo)", async () => {
+    const reservations = await load("reservations");
+    const form = { id: 7, guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
+    for (const company_id of [9, null]) {
+        reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; rpcData = { hostal_emp_checkout_review: { data: { result: "completo", missing: { tracked: true, commercial_missing: [], ceco_missing: false, tax_pending: true } }, error: null } };
+        const res = await reservations.PUT(req("PUT", { ...form, company_id, doc_review: { acknowledged: true, justification: "Observación suficiente aquí" } }), ctx());
+        assert.equal(res.status, 409, `company_id=${company_id}`);
+        const j = await res.json();
+        assert.equal(j.code, "empresa_y_salida_simultaneas");
+        assert.match(j.error, /Guarde primero el cambio de empresa/);
+        assert.equal(updates().length, 0, "no se registró ni el cambio de empresa ni el check-out");
+        assert.equal(rpcCalls().length, 0, "ni siquiera se consultó una comprobación contra la empresa equivocada");
+    }
+    // cambiar la empresa SIN check-out sigue siendo posible; check-out SIN cambiar la empresa también (con su comprobación normal)
+    reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } };
+    assert.equal((await reservations.PUT(req("PUT", { ...form, company_id: 9, status: "checked_in" }), ctx())).status, 200);
+    assert.equal(rpcCalls().length, 0);
+    reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } };
+    rpcData = { hostal_emp_checkout_review: { data: { result: "completo", missing: { tracked: true, commercial_missing: [], ceco_missing: false, tax_pending: true } }, error: null } };
+    assert.equal((await reservations.PUT(req("PUT", form), ctx())).status, 200);
+    assert.equal(rpcCalls("hostal_emp_checkout_review").length, 1);
+    // con la bandera apagada el comportamiento anterior no cambia
+    const saved = process.env.LB_EMP_DOC_CONTROL; process.env.LB_EMP_DOC_CONTROL = "0";
+    try { reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; assert.equal((await reservations.PUT(req("PUT", { ...form, company_id: 9 }), ctx())).status, 200); } finally { process.env.LB_EMP_DOC_CONTROL = saved; }
+});
+
+test("P26 cambio de empresa: recepción aplica las condiciones de la empresa actual; retirar el seguimiento es solo del superadministrador", async () => {
+    const ch = await load("reservations/[id]/documents/company-change");
+    reset(); as("recepcion"); rpcData = { hostal_emp_resolve_company_change: { data: { result: "resuelto", action: "nuevas_condiciones" }, error: null } };
+    const ok = await ch.POST(req("POST", { action: "nuevas_condiciones", reason: "Cambio confirmado por la empresa" }), ctx());
+    assert.equal(ok.status, 200);
+    const a = rpcCalls("hostal_emp_resolve_company_change")[0].args;
+    assert.deepEqual({ id: a.p_reservation_id, action: a.p_action, reason: a.p_reason }, { id: 7, action: "nuevas_condiciones", reason: "Cambio confirmado por la empresa" });
+    assert.match(a.p_actor, /\[11111111\]$/, "el usuario sale de la sesión, no del cuerpo");
+    reset(); as("recepcion");
+    assert.equal((await ch.POST(req("POST", { action: "sin_seguimiento", reason: "Motivo suficiente para esto" }), ctx())).status, 403);
+    assert.equal(rpcCalls().length, 0, "recepción no puede retirar el seguimiento (debilitaría el control)");
+    reset(); as("superadmin"); rpcData = { hostal_emp_resolve_company_change: { data: { result: "resuelto", action: "sin_seguimiento" }, error: null } };
+    assert.equal((await ch.POST(req("POST", { action: "sin_seguimiento", reason: "Motivo suficiente para esto" }), ctx())).status, 200);
+    for (const bad of [{ action: "borrar", reason: "Motivo suficiente aquí" }, { action: "nuevas_condiciones", reason: "corto" }, { action: "nuevas_condiciones", reason: "Motivo suficiente aquí", extra: 1 }]) {
+        reset(); as("superadmin"); assert.equal((await ch.POST(req("POST", bad), ctx())).status, 400); assert.equal(rpcCalls().length, 0);
+    }
+    reset(); as("recepcion");
+    rpcData = { hostal_emp_resolve_company_change: { data: null, error: { message: "EMPRESA_SIN_SEGUIMIENTO" } } };
+    const r409 = await ch.POST(req("POST", { action: "nuevas_condiciones", reason: "Motivo suficiente aquí" }), ctx());
+    assert.equal(r409.status, 409);
+});
+
+test("P26 registrar un documento durante un cambio de empresa sin resolver: la base lo rechaza y la ruta responde 409 con un texto claro", async () => {
+    const docs = await load("reservations/[id]/documents");
+    reset(); as("recepcion"); rpcData = { hostal_emp_add_doc_ref: { data: null, error: { message: "REVISION_EMPRESA_PENDIENTE" } } };
+    const res = await docs.POST(req("POST", { kind: "oc", reference: "OC-1" }), ctx());
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /revisión del cambio de empresa/);
+});
+
+test("P26 incorporación supervisada: solo superadmin; el alcance se muestra antes y se confirma con la cantidad vista", async () => {
+    const inc = await load("companies/[id]/terms/incorporate");
+    for (const role of ["recepcion", "housekeeping", null]) {
+        reset(); as(role);
+        assert.ok([401, 403].includes((await inc.GET(req("GET"), ctx("5"))).status));
+        assert.ok([401, 403].includes((await inc.POST(req("POST", { expected: 2 }), ctx("5"))).status));
+        assert.equal(rpcCalls().length, 0, String(role));
+    }
+    reset(); as("superadmin");
+    const scope = [{ reservation_id: 1, code: "A", status: "checked_in" }, { reservation_id: 2, code: "B", status: "confirmed" }];
+    rpcData = { hostal_emp_incorporation_scope: { data: scope, error: null } };
+    const g = await (await inc.GET(req("GET"), ctx("5"))).json();
+    assert.equal(g.count, 2);
+    assert.equal(rpcCalls("hostal_emp_incorporate_current").length, 0, "consultar el alcance no modifica nada");
+    reset(); as("superadmin"); rpcData = { hostal_emp_incorporate_current: { data: { result: "incorporadas", count: 2 }, error: null } };
+    const p = await (await inc.POST(req("POST", { expected: 2 }), ctx("5"))).json();
+    assert.equal(p.count, 2);
+    const a = rpcCalls("hostal_emp_incorporate_current")[0].args;
+    assert.deepEqual({ c: a.p_company_id, e: a.p_expected }, { c: 5, e: 2 });
+    assert.match(a.p_actor, /\[11111111\]$/);
+    // si el alcance cambió desde que lo revisó: 409 sin aplicar; entradas inválidas: 400
+    reset(); as("superadmin"); rpcData = { hostal_emp_incorporate_current: { data: null, error: { message: "ALCANCE_CAMBIO" } } };
+    assert.equal((await inc.POST(req("POST", { expected: 9 }), ctx("5"))).status, 409);
+    for (const bad of [{}, { expected: -1 }, { expected: "2" }, { expected: 2, todo: true }]) { reset(); as("superadmin"); assert.equal((await inc.POST(req("POST", bad), ctx("5"))).status, 400); assert.equal(rpcCalls().length, 0); }
+});
+
+test("P26 /api/docs/control: housekeeping sin acceso; un fallo responde error (nunca un resumen en cero); sin fallo devuelve el resumen y la hora", async () => {
+    const control = await load("docs/control");
+    reset(); as("housekeeping"); assert.equal((await control.GET()).status, 403); assert.equal(rpcCalls().length, 0);
+    reset(); as("recepcion");
+    rpcData = { hostal_emp_doc_control: pages([]), hostal_emp_pending_verifications: pages([]) };
+    const ok = await (await control.GET()).json();
+    assert.equal(ok.ok, true); assert.equal(ok.summary.counts.total, 0); assert.ok(!Number.isNaN(Date.parse(ok.checkedAt)));
+    reset(); as("recepcion");
+    rpcData = { hostal_emp_doc_control: { data: null, error: { message: "canceling statement due to statement timeout" } }, hostal_emp_pending_verifications: pages([]) };
+    const orig = console.error; console.error = () => {};
+    try { const bad = await control.GET(); assert.equal(bad.status, 500); const j = await bad.json(); assert.equal(j.ok, false); assert.equal(j.summary, undefined, "no hay resumen: nada que parezca «0 pendientes»"); } finally { console.error = orig; }
+    const saved = process.env.LB_EMP_DOC_CONTROL; process.env.LB_EMP_DOC_CONTROL = "0";
+    try { reset(); as("recepcion"); assert.equal((await control.GET()).status, 404); assert.equal(rpcCalls().length, 0); } finally { process.env.LB_EMP_DOC_CONTROL = saved; }
 });

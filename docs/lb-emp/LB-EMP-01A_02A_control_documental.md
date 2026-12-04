@@ -89,8 +89,8 @@ Archivo: `docs/lb-emp/migraciones/E01_empresas_control_documental.sql` (+ `E01_r
 | Tablas nuevas (6) | `hostal_company_terms`, `hostal_company_doc_groups`, `hostal_company_terms_log`, `hostal_reservation_doc_terms`, `hostal_doc_refs`, `hostal_emp_events` |
 | Restricciones | CHECK de tipos/procedencia/estado/largos; categoría generada; coherencia procedencia↔categoría |
 | Índices | parcial de vigentes por reserva; único parcial anti-duplicado |
-| Triggers | append-only del historial; copia de condiciones (`AFTER INSERT` y `AFTER UPDATE OF company_id` en `hostal_reservations`) |
-| RPC (11) | `set_company_terms`, `add_doc_ref`, `invalidate_doc_ref`, `adjust_reservation_terms`, `incorporate_historical`, `checkout_review`, `doc_control`, `mark_verification_pending`, `verify_pending`, `pending_verifications` (+ `hostal_emp_missing`, 2 funciones puras y 7 auxiliares internas = 20 funciones, todas solo `service_role`) |
+| Triggers | append-only del historial; copia de condiciones (`AFTER INSERT` y `AFTER UPDATE OF company_id` en `hostal_reservations`, con revisión de cambio de empresa); **archivo previo a la eliminación** de una reserva (`BEFORE DELETE`, no bloquea) |
+| RPC (14) | `set_company_terms`, `add_doc_ref`, `invalidate_doc_ref`, `adjust_reservation_terms`, `incorporate_historical`, `checkout_review`, `doc_control`, `mark_verification_pending`, `verify_pending`, `pending_verifications`, **`resolve_company_change`, `incorporation_scope`, `incorporate_current`** (+ `hostal_emp_missing`, 2 funciones puras y 8 auxiliares internas = **24 funciones**, todas solo `service_role`). Todo el archivo es transaccional (`begin … commit`) |
 | Políticas RLS | **ninguna** (RLS sin políticas) |
 | Columnas en tablas existentes | **ninguna** |
 
@@ -114,10 +114,10 @@ Archivo: `docs/lb-emp/migraciones/E01_empresas_control_documental.sql` (+ `E01_r
 
 | Suite | Resultado |
 |---|---|
-| `npm test` (rama independiente) | **321/321** (277 de la base `origin/master` + 44 nuevas) |
-| BD aislada `tests/db/run-emp.mjs` | **257/257** (compat. A, B y B reaplicada: 21 c/u; `51_emp_documental.sql`: 157; concurrencia: 2 + 2; código real con la bandera encendida contra E01: 12; compat. A tras rollback: 21) |
+| `npm test` (rama independiente) | **338/338** (277 de la base `origin/master` + 61 nuevas) |
+| BD aislada `tests/db/run-emp.mjs` | **333/333** (compat. A, B y B reaplicada: 21 c/u; `51_emp_documental.sql`: 228; concurrencia: 2 + 2; código real con la bandera encendida contra E01: 15; rollback: negativa con datos + ejecución confirmada; compat. A tras rollback: 21) |
 | SEG-03B `run-seg03b.mjs` | **172/172** (sin cambios) |
-| Composición con LB-COT-02 (comprobación única, no incluida en esta rama) | **561/561**: suite completa de la rama de cotizaciones (01+02+03) con esta E01 y esta `51` aplicadas encima |
+| Composición con LB-COT-02 (comprobación única, no incluida en esta rama) | **632/632**: suite completa de la rama de cotizaciones (01+02+03) con esta E01 y esta `51` aplicadas encima |
 | `next build` | correcto (aparece `/panel/documentos`) |
 | `tsc --noEmit` | **10 errores, todos históricos** (los mismos que `origin/master`; ninguno nuevo) |
 | `npm audit` / `npm audit --omit=dev` | **0 vulnerabilidades** |
@@ -150,8 +150,8 @@ Cobertura de lo exigido: empresa sin OC / con OC / «OC o HES» / «OC y HES»; 
 | 1 | ~~Hora de salida (check-out) del hostal~~ | **Resuelto (Prompt 25):** 11:00, según el PDF COT-0022 («Check-out: hasta las 11:00 hrs»); sigue configurable con `HOSTAL_CHECKOUT_TIME`. |
 | 2 | Umbrales de aviso 48 h / 24 h | Propuestos por Fernando; configurados en `DOC_THRESHOLDS` |
 | 3 | ~~¿Recepción puede ajustar requisitos?~~ | **Resuelto (Prompt 25):** no. Superadmin configura empresas y hace el ajuste excepcional; recepción consulta, registra/invalida referencias y registra la salida con observación; housekeeping sin acceso. |
-| 4 | ¿Cuándo se considera cumplida la OC cuando es **por pasajero** (Multiexport/AquaChile)? | Hoy: cualquier OC/HES vigente de la reserva cubre el requisito de la reserva; solo el CECO admite alcance por pasajero. Granularidad por pasajero para OC/HES queda abierta |
-| 5 | Granularidad del CECO (por reserva, por pasajero o por noche) | Se admiten varios por reserva con alcance opcional por pasajero; la regla de «cumplido» hoy es «al menos un CECO vigente» |
+| 4 | ¿Cuándo se considera cumplida la OC cuando es **por pasajero** (Multiexport/AquaChile)? | Hoy: cualquier OC/HES vigente de la reserva cubre el requisito de la reserva; el CECO ya admite modalidad **por pasajero** (Prompt 26). Granularidad por pasajero para OC/HES queda abierta |
+| 5 | Granularidad del CECO (por reserva, por pasajero o por noche) | **Configurable por empresa (Prompt 26):** `reserva` (por omisión: basta un CECO vigente) o `pasajero` (uno por cada pasajero identificado). Por noche: no |
 | 6 | Estadías **pendientes** (web/sin confirmar) | Excluidas del control hasta confirmarse |
 | 7 | Derivaciones externas (`EXTERNAL`) | Excluidas |
 | 8 | Reservas históricas: ¿qué ventana revisar? | Incorporación manual, empresa por empresa |
@@ -196,3 +196,45 @@ Creación manual de reservas (copia de condiciones por trigger), edición, **cam
 
 ### 12.7 Publicación independiente
 Rama `feature/empresas-control-documental` desde `origin/master`; contiene solo: configuración de empresas, referencias, dashboard, control de check-out y verificación pendiente, E01 (+ rollback), pruebas y esta documentación. Sin migraciones 02/03, sin aceptación ni conversión. **Dependencias ocultas con LB-COT-02: ninguna** (prueba automática: ningún archivo del módulo importa cotizaciones ni nombra `quote_id`; E01 no referencia `hostal_quote*`; el módulo se aplicó y probó sobre `origin/master` puro).
+
+## 13. Correcciones de la revisión independiente (Prompt 26)
+
+Alcance congelado: solo estos hallazgos; la arquitectura no se rehízo. Todo detrás de `LB_EMP_DOC_CONTROL`; E01 sigue **sin aplicarse** en producción (versión definitiva transaccional, `begin … commit`).
+
+### 13.1 Aislamiento de documentos por empresa
+- `hostal_emp_missing` ya no evalúa referencias solo por reserva y tipo: una referencia satisface un requisito únicamente si es de la misma empresa de las condiciones (`d.company_id` nulo o igual al de la copia). Los documentos **conservan su empresa y procedencia originales**; no se eliminan ni se reasignan.
+- Si una reserva con documentos vigentes cambia de empresa (incluido a `null`), el trigger **no** reescribe nada: la reserva queda en **«revisión de cambio de empresa pendiente»** (estado derivado: `copia.company_id ≠ reserva.company_id`, más evento `company_change_pending`). Mientras esté pendiente: ningún documento satisface requisitos, no se pueden registrar documentos nuevos (`REVISION_EMPRESA_PENDIENTE`), el tablero la muestra (clase «Cambio de empresa por revisar») y el check-out exige revisión explícita con observación.
+- Se resuelve **explícitamente** con `hostal_emp_resolve_company_change` (motivo ≥ 10 caracteres; usuario y fecha en el historial `company_change_resolved`): `nuevas_condiciones` (la reserva adopta las de la empresa actual; recepción puede) o `sin_seguimiento` (excepción que retira el seguimiento; solo superadmin). Si la reserva vuelve a la empresa original se resuelve sola; si no tenía documentos vigentes y la salida no pasó, las condiciones se rehacen con las de la empresa nueva (la copia anterior queda en el historial).
+- **PUT /api/reservations:** `guardCheckout` corre antes de `updateReservation`, de modo que una edición que cambia la empresa **y** registra el check-out se comprobaría contra la empresa anterior. Se **rechaza** (409, `empresa_y_salida_simultaneas`, sin escribir nada): primero se guarda el cambio de empresa y luego el check-out (que ya verá la revisión pendiente). Límite residual conocido: entre la comprobación y la escritura del estado hay una ventana de milisegundos; una invalidación en ese intervalo no se detecta en ese instante, pero la alerta reaparece en el tablero (las alertas de retirados son permanentes).
+- Titular y acompañantes: la cobertura de CECO por pasajero se calcula en cada consulta sobre el titular y los acompañantes **actuales**; los CECO de quien ya no pertenece se conservan como «huérfanos» (informados, no eliminados) y no cubren a los actuales.
+
+### 13.2 Facturación pendiente: seguimiento independiente
+- Clases separadas y visibles: **respaldo comercial**, **CECO**, **cambio de empresa**, **facturación pendiente**, **verificación técnica pendiente** y «estadía finalizada pendiente de regularizar» (retirados con pendiente documental).
+- Facturación: estadías **finalizadas** (`checked_out`) de reservas con seguimiento y `invoice_status ≠ 'invoiced'` (`pending` o `partial`); se listan aparte aunque los requisitos comerciales estén satisfechos. **No** modifica `invoice_status` (registrar una referencia de factura, OC, HES o cotización no lo toca; probado), no equivale a incumplimiento tributario, no emite facturas ni integra el SII, no duplica el módulo financiero: sale del seguimiento solo cuando ese módulo la marca facturada.
+- **Totales sin doble conteo:** `total` = reservas **distintas** afectadas; las clases se solapan y no se suman (una reserva con OC, CECO y facturación pendientes cuenta una vez; el tablero nunca repite una reserva).
+
+### 13.3 CECO por reserva o por pasajero
+- `ceco_mode` por empresa (`reserva` por omisión → comportamiento anterior intacto; `pasajero`), copiado a cada reserva (ajustable por operación, solo superadmin, con motivo).
+- Modalidad `pasajero`: pasajeros aplicables = titular + acompañantes **identificados** (`guest_id`); cada uno necesita su CECO vigente. Un CECO sin pasajero asociado no cubre a los individuales; un acompañante con nombre pero sin identificar queda como pendiente («n sin identificar»). Nunca se vincula por nombre. No se configuró AquaChile ni ninguna empresa real.
+
+### 13.4 Incorporación supervisada de estadías vigentes
+- La historia finalizada sigue excluida. Nueva acción **supervisada** (solo superadmin) en la ficha de la empresa: «Revisar alcance» muestra la cantidad y el detalle antes de aplicar; «Incorporar N estadías» exige la cantidad vista (si el alcance cambió, `ALCANCE_CAMBIO`, no se aplica).
+- Alcance: reservas `INTERNAL` de esa empresa configurada, sin copia de condiciones, **alojadas** (`checked_in`) o **confirmadas** con salida desde hoy. No marca documentos como recibidos; registra usuario y origen (`incorporacion_vigente`) por reserva y un evento de lote. Probado: una estadía creada antes de E01 y aún vigente aparece en el dashboard tras incorporarse.
+
+### 13.5 Exactitud y actualización del dashboard
+- **Límites de PostgREST/Supabase:** por omisión una respuesta se corta en silencio a 1000 filas (configurable en el proyecto). Las RPC de lectura son paginables (`p_limit`/`p_offset`, orden determinista, tope 5000 por llamada) y el repositorio pagina avanzando por las filas **realmente recibidas** (un tope menor no trunca), deduplica por reserva y falla con error si se superan 50 000 filas (nunca un conteo incompleto). Un fallo en cualquier página o consulta lanza: la vista muestra «No se pudo calcular…», no ceros.
+- **Actualización periódica sencilla:** cada 60 s mientras la página está abierta (`/api/docs/control`, solo lectura), con una sola consulta en vuelo, sin refrescar si la pestaña está oculta, hay un campo con el foco o un diálogo abierto. Si falla, **conserva lo último comprobado** y lo avisa. Muestra «Última comprobación satisfactoria: HH:mm». Sin cron ni servicios externos.
+
+### 13.6 Integridad del check-out y permisos
+- **Acceso directo desde el navegador:** el cliente de navegador solo se usa para autenticación (`AuthContext`; ninguna escritura). Según el estado documentado de producción (SEG-01, 02/12/2026), todas las tablas `hostal_*` tienen RLS activo **sin políticas**, por lo que `anon`/`authenticated` no pueden actualizar el estado ni eliminar reservas: el control del servidor no se puede eludir desde el navegador. Se replicó en la base aislada (UPDATE/DELETE directos como `authenticated` no alcanzan ninguna fila; `anon` sin privilegios; sin políticas sobre `hostal_reservations`). **No se consultó producción**: el estado real debe confirmarse cuando se autorice. Riesgo documentado: si en el futuro se agregara una política permisiva sobre `hostal_reservations`, el control documental podría eludirse; cualquier política nueva debe revisarse contra este módulo.
+- **Eliminar una reserva** borraba por cascada sus referencias y condiciones. Protección acotada: un trigger `BEFORE DELETE` las **archiva** en el historial append-only (sin FK) con el código, estado, fechas, condiciones y todas las referencias; no bloquea la eliminación (flujo actual intacto) y no escribe nada si la reserva no tiene datos documentales (probado).
+
+### 13.7 Migración y reversión
+- E01 es transaccional completa (`begin … commit`), independiente de 02/03 (probada en la base aislada con y sin ellas: 632/632 con la suite completa de LB-COT-02) y con permisos verificados (24 funciones; 14 RPC + 2 puras ejecutables solo por `service_role`; ninguna por `PUBLIC`/`anon`/`authenticated`).
+- **Estrategia principal de reversión: apagar `LB_EMP_DOC_CONTROL` y conservar los datos.** Con la bandera apagada la aplicación no consulta nada de E01. Los triggers permanecen instalados pero son **inertes mientras ninguna empresa tenga seguimiento configurado** (la configuración solo se escribe por la API protegida por la bandera): al crear, editar, cambiar de empresa o eliminar reservas solo leen `hostal_company_terms`/tablas propias y no escriben nada (probado). Si hubo empresas configuradas, los triggers siguen copiando condiciones y archivando al eliminar, lo cual es deseable para no perder trazabilidad.
+- `E01_rollback.sql` (borra estructuras **y datos**) es último recurso: es transaccional y **se niega a ejecutarse si existe cualquier dato** salvo confirmación explícita (`set lb.emp_rollback_confirmar = 'ELIMINAR DATOS'`). No se recomienda con datos reales sin respaldo previo (`pg_dump` de las 6 tablas) y evaluación específica.
+
+### 13.8 Límites y pendientes
+- Granularidad por pasajero de **OC/HES** (Multiexport/AquaChile) sigue siendo una definición comercial pendiente; hoy solo el CECO la tiene.
+- La paginación por desplazamiento puede omitir una fila si los datos cambian a mitad de una lectura de miles de filas; se deduplica y la siguiente actualización (60 s) lo corrige.
+- Las capturas actualizadas son de componentes reales con datos ficticios, no del sistema contra Supabase.

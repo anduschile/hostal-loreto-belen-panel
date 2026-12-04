@@ -1,8 +1,8 @@
 import { requirePagePermission } from "@/lib/auth/page";
-import { checkoutTime, docControlEnabled } from "@/lib/docs/config";
-import { horizonDay, summarize } from "@/lib/docs/exitControl";
-import { loadControl } from "@/lib/docs/repository";
-import DocControlList from "@/components/docs/DocControlList";
+import { docControlEnabled } from "@/lib/docs/config";
+import { loadSummary } from "@/lib/docs/dashboard";
+import type { Summary } from "@/lib/docs/exitControl";
+import DocControlLive from "@/components/docs/DocControlLive";
 import DocManager from "@/components/docs/DocManager";
 
 export const dynamic = "force-dynamic";
@@ -26,19 +26,17 @@ export default async function DocumentosPage(props: { searchParams: SearchParams
     }
 
     const now = new Date();
-    let summary = null as ReturnType<typeof summarize> | null;
-    try { const { rows, pending } = await loadControl(horizonDay(now)); summary = summarize(rows, now, checkoutTime(), undefined, pending); } catch { summary = null; }
+    let summary = null as Summary | null;
+    try { summary = await loadSummary(now); } catch { summary = null; }
 
     return (
         <div className="p-6 space-y-6">
             <h1 className="text-2xl font-bold">Control documental de salidas</h1>
             {reservationId && <DocManager reservationId={reservationId} />}
-            {summary
-                ? <DocControlList summary={summary} />
-                : <p className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">No se pudo calcular el control documental. Reintente.</p>}
+            <DocControlLive variant="list" initial={summary} checkedAt={summary ? now.toISOString() : null} />
             <p className="text-xs text-slate-500">
                 Reglas: aviso preventivo a 48 h y prioritario a 24 h de la salida (hora de salida del hostal, zona America/Punta_Arenas); la salida del día es urgente; los retirados
-                sin documentación permanecen aquí hasta regularizarse. Las reservas anteriores a la activación no se alertan hasta que se incorporen desde su ficha.
+                sin documentación permanecen aquí hasta regularizarse. La facturación pendiente de las estadías finalizadas se sigue aparte (no se modifica desde aquí). La lista se actualiza sola cada 60 s. Las reservas anteriores a la activación no se alertan hasta que se incorporen desde su ficha.
             </p>
         </div>
     );

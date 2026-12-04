@@ -8,7 +8,7 @@ import { describeGroups, describeMissing, categoryOf, defaultOrigin, DOC_KINDS, 
 
 const row = (id: number, check_out: string, status = "checked_in", over: Partial<ControlRow> = {}): ControlRow => ({
     reservation_id: id, code: `R${id}`, status, check_in: addDays(check_out, -2), check_out, room_code: "101", company_id: 1, company_name: "Empresa Ficticia",
-    guest_name: "Huésped Ficticio", commercial_missing: [["oc"]], ceco_missing: false, tax_pending: true, terms_origin: "alta", adjusted: false, ...over,
+    guest_name: "Huésped Ficticio", commercial_missing: [["oc"]], ceco_missing: false, company_review: false, tax_pending: true, invoice_status: "pending", ceco_mode: "reserva", ceco_missing_guests: [], ceco_unidentified: 0, terms_origin: "alta", adjusted: false, ...over,
 });
 const NOON = "11:00"; // hora de salida del PDF de cotización (COT-0022): «Check-out: hasta las 11:00 hrs»
 const SCL = "America/Santiago";

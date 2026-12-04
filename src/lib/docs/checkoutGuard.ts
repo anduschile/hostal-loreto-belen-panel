@@ -8,9 +8,19 @@ import { checkoutReview, listRefs, markVerificationPending, type Db, type DocRef
 import { docControlEnabled } from "./config";
 import { docReviewSchema } from "@/lib/validators/docs";
 
+export type DocPendingBody = { ok: false; error: "documentacion_pendiente"; message: string; missing: Missing; registered: DocRef[] };
 export type CheckoutGuardResult =
     | { proceed: true; reviewed: boolean; skipped?: "apagado" | "no_aplica" | "fallo_tecnico"; verification?: "pendiente" | "no_registrada" }
-    | { proceed: false; status: 409; body: { ok: false; error: "documentacion_pendiente"; message: string; missing: Missing; registered: DocRef[] } };
+    | { proceed: false; status: 409; body: DocPendingBody }
+    | { proceed: false; status: 409; body: { ok: false; error: string; code: "empresa_y_salida_simultaneas"; message: string } };
+
+/** ¿La edición cambia la empresa a la vez que registra el check-out? `next === undefined` = la empresa no se envía (no cambia). */
+export function companyChangesWithCheckout(prevCompanyId: number | null | undefined, nextCompanyId: number | null | undefined): boolean {
+    if (nextCompanyId === undefined) return false;
+    return (prevCompanyId ?? null) !== (nextCompanyId ?? null);
+}
+export const COMPANY_AND_CHECKOUT_MESSAGE =
+    "No se puede cambiar la empresa y registrar el check-out en la misma edición: la documentación se comprueba contra la empresa vigente. Guarde primero el cambio de empresa (y resuelva su revisión documental si corresponde) y luego registre el check-out.";
 
 /** ¿Este cambio de estado es un check-out nuevo? */
 export function isNewCheckout(prevStatus: string | null | undefined, nextStatus: string | null | undefined): boolean {
@@ -20,10 +30,17 @@ export function isNewCheckout(prevStatus: string | null | undefined, nextStatus:
 export async function guardCheckout(args: {
     reservationId: number; prevStatus: string | null | undefined; nextStatus: string | null | undefined;
     review: unknown; actor: string | (() => Promise<string>); db?: Db; enabled?: boolean;
+    /** Solo para la edición de la reserva (PUT): empresa guardada y empresa que se pretende guardar. */
+    prevCompanyId?: number | null; nextCompanyId?: number | null;
 }): Promise<CheckoutGuardResult> {
     const enabled = args.enabled ?? docControlEnabled();
     if (!enabled) return { proceed: true, reviewed: false, skipped: "apagado" };
     if (!isNewCheckout(args.prevStatus, args.nextStatus)) return { proceed: true, reviewed: false, skipped: "no_aplica" };
+    // La comprobación documental debe corresponder al estado EFECTIVO que se registra. Si la misma edición cambia la empresa, la comprobación
+    // (hecha antes de guardar) se haría contra la empresa anterior: se rechaza y se pide hacerlo en dos pasos.
+    if (companyChangesWithCheckout(args.prevCompanyId, args.nextCompanyId)) {
+        return { proceed: false, status: 409, body: { ok: false, error: COMPANY_AND_CHECKOUT_MESSAGE, code: "empresa_y_salida_simultaneas", message: COMPANY_AND_CHECKOUT_MESSAGE } };
+    }
     const parsed = args.review == null ? null : docReviewSchema.safeParse(args.review);
     const review = parsed?.success ? parsed.data : { acknowledged: false, justification: "" };
     let actor = "";

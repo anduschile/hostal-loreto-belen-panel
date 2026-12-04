@@ -5,6 +5,8 @@
 --   · Puede aplicarse antes, después o sin las migraciones 02/03 (la suite aislada la prueba en las tres posiciones).
 -- Todo es aditivo y reversible (ver E01_rollback.sql). Idempotente donde es razonable (if not exists / or replace).
 --
+-- EJECUCIÓN: transaccional (begin … commit). Si cualquier sentencia falla, no queda NADA aplicado.
+--
 -- Principios
 --   · Tablas NUEVAS con RLS activo y SIN políticas; sin privilegios para anon/authenticated; service_role solo lee.
 --     Toda escritura pasa por RPC SECURITY DEFINER ejecutables únicamente por service_role (el servidor de Next).
@@ -16,6 +18,8 @@
 --   · Los documentos son REFERENCIAS estructuradas (sin archivos). Registrar un documento NO marca la reserva como facturada
 --     ni toca invoice_status, pagos ni montos. Una cotización no es un tipo de documento: nunca satisface un requisito.
 
+begin;
+
 -- ---------------------------------------------------------------------------------------------------------------------------
 -- 1. Condiciones por empresa (por id; nunca por nombre)
 -- ---------------------------------------------------------------------------------------------------------------------------
@@ -26,6 +30,7 @@ create table if not exists public.hostal_company_terms (
   direct_booking         boolean not null default false,   -- reserva directa sin cotización previa
   pending_roster_allowed boolean not null default false,   -- nómina pendiente autorizada (SOLO se registra; no habilita conversión sin titular todavía)
   ceco_required          boolean not null default false,   -- exige CECO (centro de costo)
+  ceco_mode              text    not null default 'reserva' check (ceco_mode in ('reserva','pasajero')), -- 'reserva': basta un CECO vigente; 'pasajero': un CECO por cada pasajero identificado
   doc_tracking           boolean not null default false,   -- seguimiento documental de salida
   notes                  text,
   version                integer not null default 1,
@@ -58,9 +63,10 @@ create table if not exists public.hostal_company_terms_log (
 create table if not exists public.hostal_reservation_doc_terms (
   reservation_id        bigint primary key references public.hostal_reservations(id) on delete cascade,
   company_id            bigint not null references public.hostal_companies(id),
-  origin                text   not null check (origin in ('alta','cambio_empresa','revision_historica')),
+  origin                text   not null check (origin in ('alta','cambio_empresa','revision_historica','incorporacion_vigente')),
   tracking              boolean not null,
   ceco_required         boolean not null,
+  ceco_mode             text   not null default 'reserva' check (ceco_mode in ('reserva','pasajero')),
   required_groups       jsonb  not null default '[]'::jsonb,        -- [["oc","hes"],["confirmacion_empresa"]]
   company_terms_version integer,
   snapshot_at           timestamptz not null default now(),
@@ -115,7 +121,7 @@ create table if not exists public.hostal_emp_events (
   id             bigserial primary key,
   reservation_id bigint,
   company_id     bigint,
-  event          text not null check (event in ('terms_snapshot','terms_adjusted','historical_incorporated','ref_added','ref_invalidated','checkout_review','verificacion_pendiente','verificacion_resuelta')),
+  event          text not null check (event in ('terms_snapshot','terms_adjusted','historical_incorporated','ref_added','ref_invalidated','checkout_review','verificacion_pendiente','verificacion_resuelta','company_change_pending','company_change_resolved','reservation_deleted')),
   actor_ref      text,
   detail         jsonb not null default '{}'::jsonb,
   created_at     timestamptz not null default now()
@@ -187,26 +193,58 @@ language sql stable as $$
 create or replace function public.hostal_emp_missing(p_reservation_id bigint) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare t public.hostal_reservation_doc_terms; r public.hostal_reservations; miss jsonb := '[]'::jsonb; g jsonb; ok boolean; ceco boolean := false;
+        v_tax boolean; v_review boolean := false; v_mode text := 'reserva'; v_guests jsonb := '[]'::jsonb; v_unid int := 0; v_orph int := 0;
+        v_app bigint[]; v_cov bigint[]; v_none jsonb;
 begin
   select * into r from public.hostal_reservations where id = p_reservation_id;
-  if not found then return jsonb_build_object('tracked', false, 'commercial_missing', '[]'::jsonb, 'ceco_missing', false, 'tax_pending', false); end if;
+  v_none := jsonb_build_object('tracked', false, 'company_review', false, 'commercial_missing', '[]'::jsonb, 'ceco_missing', false, 'ceco_mode', 'reserva',
+                               'ceco_missing_guests', '[]'::jsonb, 'ceco_unidentified', 0, 'ceco_orphan_refs', 0, 'tax_pending', false, 'invoice_status', null);
+  if not found then return v_none; end if;
+  v_tax := coalesce(r.invoice_status,'pending') <> 'invoiced';
   select * into t from public.hostal_reservation_doc_terms where reservation_id = p_reservation_id;
   if not found or not t.tracking then
-    return jsonb_build_object('tracked', false, 'commercial_missing', '[]'::jsonb, 'ceco_missing', false, 'tax_pending', coalesce(r.invoice_status,'pending') <> 'invoiced');
+    return v_none || jsonb_build_object('tax_pending', v_tax, 'invoice_status', coalesce(r.invoice_status,'pending'));
   end if;
+  -- Las condiciones son las de OTRA empresa (la reserva cambió de empresa y hay documentos de por medio): nada de lo registrado
+  -- satisface a la empresa actualmente responsable hasta que alguien lo resuelva explícitamente (hostal_emp_resolve_company_change).
+  v_review := t.company_id is distinct from r.company_id;
   for g in select * from jsonb_array_elements(t.required_groups) loop
-    select exists (select 1 from public.hostal_doc_refs d where d.reservation_id = p_reservation_id and d.status = 'vigente'
-                    and d.kind in (select jsonb_array_elements_text(g))) into ok;
+    select (not v_review) and exists (select 1 from public.hostal_doc_refs d where d.reservation_id = p_reservation_id and d.status = 'vigente'
+                    and (d.company_id is null or d.company_id = t.company_id) and d.kind in (select jsonb_array_elements_text(g))) into ok;
     if not ok then miss := miss || jsonb_build_array(g); end if;
   end loop;
   if t.ceco_required then
-    select not exists (select 1 from public.hostal_doc_refs d where d.reservation_id = p_reservation_id and d.status = 'vigente' and d.kind = 'ceco') into ceco;
+    v_mode := t.ceco_mode;
+    if v_mode = 'pasajero' then
+      -- pasajeros aplicables: el titular y los acompañantes IDENTIFICADOS (guest_id); un acompañante con nombre pero sin identificar queda pendiente.
+      -- Nunca se vincula por coincidencia de nombre.
+      select array_agg(distinct x) into v_app from (
+        select r.guest_id as x where r.guest_id is not null
+        union
+        select (c ->> 'guest_id')::bigint from jsonb_array_elements(case when jsonb_typeof(r.companions_json) = 'array' then r.companions_json else '[]'::jsonb end) c
+         where c ->> 'guest_id' ~ '^[0-9]+$') a;
+      v_app := coalesce(v_app, '{}');
+      select count(*) into v_unid from jsonb_array_elements(case when jsonb_typeof(r.companions_json) = 'array' then r.companions_json else '[]'::jsonb end) c
+       where coalesce(c ->> 'guest_id','') !~ '^[0-9]+$' and nullif(btrim(coalesce(c ->> 'name','')),'') is not null;
+      if r.guest_id is null then v_unid := v_unid + 1; end if;
+      select array_agg(distinct d.guest_id) into v_cov from public.hostal_doc_refs d where d.reservation_id = p_reservation_id and d.status = 'vigente'
+         and d.kind = 'ceco' and d.guest_id is not null and (d.company_id is null or d.company_id = t.company_id);
+      v_cov := case when v_review then '{}'::bigint[] else coalesce(v_cov, '{}') end;
+      select coalesce(jsonb_agg(a order by a), '[]'::jsonb) into v_guests from unnest(v_app) a where a <> all (v_cov);
+      select count(*) into v_orph from public.hostal_doc_refs d where d.reservation_id = p_reservation_id and d.status = 'vigente' and d.kind = 'ceco'
+         and d.guest_id is not null and d.guest_id <> all (v_app);
+      ceco := jsonb_array_length(v_guests) > 0 or v_unid > 0;
+    else
+      select (v_review) or not exists (select 1 from public.hostal_doc_refs d where d.reservation_id = p_reservation_id and d.status = 'vigente' and d.kind = 'ceco'
+         and (d.company_id is null or d.company_id = t.company_id)) into ceco;
+    end if;
   end if;
-  return jsonb_build_object('tracked', true, 'commercial_missing', miss, 'ceco_missing', ceco, 'tax_pending', coalesce(r.invoice_status,'pending') <> 'invoiced');
+  return jsonb_build_object('tracked', true, 'company_review', v_review, 'commercial_missing', miss, 'ceco_missing', ceco, 'ceco_mode', v_mode,
+     'ceco_missing_guests', v_guests, 'ceco_unidentified', v_unid, 'ceco_orphan_refs', v_orph, 'tax_pending', v_tax, 'invoice_status', coalesce(r.invoice_status,'pending'));
 end $$;
 
 create or replace function public.hostal_emp_has_missing(p jsonb) returns boolean
-language sql immutable as $$ select (p->>'tracked')::boolean and (jsonb_array_length(p->'commercial_missing') > 0 or (p->>'ceco_missing')::boolean) $$;
+language sql immutable as $$ select (p->>'tracked')::boolean and (coalesce((p->>'company_review')::boolean, false) or jsonb_array_length(p->'commercial_missing') > 0 or (p->>'ceco_missing')::boolean) $$;
 
 -- ---------------------------------------------------------------------------------------------------------------------------
 -- 7. Copia automática de condiciones al crear la reserva (o al cambiar de empresa)
@@ -220,30 +258,47 @@ begin
   select * into ct from public.hostal_company_terms where company_id = r.company_id;
   if not found or not ct.doc_tracking then return false; end if;
   grp := public.hostal_emp_company_groups(r.company_id);
-  insert into public.hostal_reservation_doc_terms (reservation_id, company_id, origin, tracking, ceco_required, required_groups, company_terms_version, snapshot_by)
-  values (p_reservation_id, r.company_id, p_origin, true, ct.ceco_required, grp, ct.version, p_actor)
+  insert into public.hostal_reservation_doc_terms (reservation_id, company_id, origin, tracking, ceco_required, ceco_mode, required_groups, company_terms_version, snapshot_by)
+  values (p_reservation_id, r.company_id, p_origin, true, ct.ceco_required, ct.ceco_mode, grp, ct.version, p_actor)
   on conflict (reservation_id) do nothing;
   if not found then return false; end if;
   insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
-  values (p_reservation_id, r.company_id, case when p_origin = 'revision_historica' then 'historical_incorporated' else 'terms_snapshot' end, p_actor,
-          jsonb_build_object('origin', p_origin, 'ceco_required', ct.ceco_required, 'required_groups', grp, 'company_terms_version', ct.version));
+  values (p_reservation_id, r.company_id, case when p_origin in ('revision_historica','incorporacion_vigente') then 'historical_incorporated' else 'terms_snapshot' end, p_actor,
+          jsonb_build_object('origin', p_origin, 'ceco_required', ct.ceco_required, 'ceco_mode', ct.ceco_mode, 'required_groups', grp, 'company_terms_version', ct.version));
   return true;
 end $$;
 
 create or replace function public.hostal_emp_snapshot_trg() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
-declare ex public.hostal_reservation_doc_terms;
+declare ex public.hostal_reservation_doc_terms; v_refs boolean;
 begin
-  if new.company_id is null then return new; end if;
   if tg_op = 'INSERT' then
-    perform public.hostal_emp_snapshot_reservation(new.id, 'alta', 'sistema');
-  elsif new.company_id is distinct from old.company_id and new.check_out >= current_date then
-    -- cambio de empresa: si la copia anterior es de otra empresa y aún no hay documentos vigentes, se rehace con las condiciones de la nueva
-    select * into ex from public.hostal_reservation_doc_terms where reservation_id = new.id;
-    if found and ex.company_id <> new.company_id
-       and not exists (select 1 from public.hostal_doc_refs d where d.reservation_id = new.id and d.status = 'vigente') then
-      delete from public.hostal_reservation_doc_terms where reservation_id = new.id;
-    end if;
-    perform public.hostal_emp_snapshot_reservation(new.id, 'cambio_empresa', 'sistema');
+    if new.company_id is not null then perform public.hostal_emp_snapshot_reservation(new.id, 'alta', 'sistema'); end if;
+    return new;
+  end if;
+  if new.company_id is not distinct from old.company_id then return new; end if;
+  select * into ex from public.hostal_reservation_doc_terms where reservation_id = new.id;
+  if not found then
+    if new.company_id is not null and new.check_out >= current_date then perform public.hostal_emp_snapshot_reservation(new.id, 'cambio_empresa', 'sistema'); end if;
+    return new;
+  end if;
+  if ex.company_id is not distinct from new.company_id then
+    -- volvió a la empresa de las condiciones guardadas: la revisión (si la había) se resuelve sola
+    insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
+    values (new.id, new.company_id, 'company_change_resolved', 'sistema', jsonb_build_object('action', 'empresa_restituida', 'from_company_id', old.company_id, 'to_company_id', new.company_id));
+    return new;
+  end if;
+  select exists (select 1 from public.hostal_doc_refs d where d.reservation_id = new.id and d.status = 'vigente') into v_refs;
+  if (not v_refs and new.check_out >= current_date) or not ex.tracking then
+    -- sin documentos vigentes (o sin seguimiento) y operación no finalizada: se rehace con las condiciones de la nueva empresa; se conserva la copia anterior en el historial
+    delete from public.hostal_reservation_doc_terms where reservation_id = new.id;
+    insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
+    values (new.id, new.company_id, 'company_change_resolved', 'sistema', jsonb_build_object('action', 'condiciones_rehechas', 'from_company_id', old.company_id, 'to_company_id', new.company_id,
+            'previous_terms', jsonb_build_object('company_id', ex.company_id, 'tracking', ex.tracking, 'ceco_required', ex.ceco_required, 'ceco_mode', ex.ceco_mode, 'required_groups', ex.required_groups)));
+    if new.company_id is not null then perform public.hostal_emp_snapshot_reservation(new.id, 'cambio_empresa', 'sistema'); end if;
+  else
+    -- hay documentos de la empresa anterior (o la estadía ya terminó): NO se borra ni se reasigna nada; queda «revisión de cambio de empresa pendiente»
+    insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
+    values (new.id, new.company_id, 'company_change_pending', 'sistema', jsonb_build_object('from_company_id', old.company_id, 'to_company_id', new.company_id, 'terms_company_id', ex.company_id));
   end if;
   return new;
 end $$;
@@ -252,6 +307,23 @@ drop trigger if exists hostal_emp_snapshot_upd on public.hostal_reservations;
 create trigger hostal_emp_snapshot_ins after insert on public.hostal_reservations for each row execute function public.hostal_emp_snapshot_trg();
 create trigger hostal_emp_snapshot_upd after update of company_id on public.hostal_reservations for each row execute function public.hostal_emp_snapshot_trg();
 
+-- Eliminar una reserva borra (por cascada) sus referencias vigentes y su copia de condiciones: antes de eso se ARCHIVA todo en el historial
+-- append-only (que no tiene FK), para no perder evidencia administrativa. No bloquea la eliminación (el flujo actual no cambia).
+create or replace function public.hostal_emp_archive_on_delete_trg() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_terms jsonb; v_refs jsonb;
+begin
+  select to_jsonb(t) into v_terms from public.hostal_reservation_doc_terms t where t.reservation_id = old.id;
+  select coalesce(jsonb_agg(to_jsonb(d) - 'category' order by d.id), '[]'::jsonb) into v_refs from public.hostal_doc_refs d where d.reservation_id = old.id;
+  if v_terms is not null or jsonb_array_length(v_refs) > 0 then
+    insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
+    values (old.id, old.company_id, 'reservation_deleted', 'sistema',
+            jsonb_build_object('code', old.code, 'status', old.status, 'check_in', old.check_in, 'check_out', old.check_out, 'invoice_status', old.invoice_status, 'terms', v_terms, 'refs', v_refs));
+  end if;
+  return old;
+end $$;
+drop trigger if exists hostal_emp_archive_del on public.hostal_reservations;
+create trigger hostal_emp_archive_del before delete on public.hostal_reservations for each row execute function public.hostal_emp_archive_on_delete_trg();
+
 -- ---------------------------------------------------------------------------------------------------------------------------
 -- 8. RPC (solo service_role). Todas validan en el servidor; el actor lo entrega el servidor (nunca el navegador).
 -- ---------------------------------------------------------------------------------------------------------------------------
@@ -259,18 +331,20 @@ create trigger hostal_emp_snapshot_upd after update of company_id on public.host
 create or replace function public.hostal_emp_set_company_terms(p_company_id bigint, p_terms jsonb, p_groups jsonb, p_actor text default null) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare b text[] := array['internal_quote','send_quote_to_client','direct_booking','pending_roster_allowed','ceco_required','doc_tracking']; k text; groups jsonb; ver integer; n text;
-        v_it boolean; v_sq boolean; v_db boolean; v_pr boolean; v_cz boolean; v_dt boolean;
+        v_it boolean; v_sq boolean; v_db boolean; v_pr boolean; v_cz boolean; v_dt boolean; v_cm text;
 begin
   perform 1 from public.hostal_companies where id = p_company_id for update;
   if not found then raise exception 'EMPRESA_NO_EXISTE' using errcode = 'P0002'; end if;
   if p_terms is null or jsonb_typeof(p_terms) <> 'object' then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
   for k in select jsonb_object_keys(p_terms) loop
-    if k <> all (b || array['notes']) then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
+    if k <> all (b || array['notes','ceco_mode']) then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
   end loop;
   foreach k in array b loop
     if p_terms ? k and jsonb_typeof(p_terms->k) <> 'boolean' then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
   end loop;
   if p_terms ? 'notes' and jsonb_typeof(p_terms->'notes') not in ('string','null') then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
+  if p_terms ? 'ceco_mode' and (jsonb_typeof(p_terms->'ceco_mode') <> 'string' or p_terms->>'ceco_mode' not in ('reserva','pasajero')) then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
+  v_cm := coalesce(p_terms->>'ceco_mode', 'reserva');
   n := nullif(btrim(p_terms->>'notes'), '');
   if n is not null and char_length(n) > 500 then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
   groups := public.hostal_emp_clean_groups(p_groups);
@@ -279,10 +353,10 @@ begin
   v_cz := coalesce((p_terms->>'ceco_required')::boolean, false);      v_dt := coalesce((p_terms->>'doc_tracking')::boolean, false);
   -- coherencia: requisitos documentales solo tienen efecto con seguimiento activo
   if not v_dt and (v_cz or jsonb_array_length(groups) > 0) then raise exception 'REQUISITOS_SIN_SEGUIMIENTO' using errcode = '22023'; end if;
-  insert into public.hostal_company_terms as ct (company_id, internal_quote, send_quote_to_client, direct_booking, pending_roster_allowed, ceco_required, doc_tracking, notes, updated_by)
-  values (p_company_id, v_it, v_sq, v_db, v_pr, v_cz, v_dt, n, p_actor)
+  insert into public.hostal_company_terms as ct (company_id, internal_quote, send_quote_to_client, direct_booking, pending_roster_allowed, ceco_required, ceco_mode, doc_tracking, notes, updated_by)
+  values (p_company_id, v_it, v_sq, v_db, v_pr, v_cz, v_cm, v_dt, n, p_actor)
   on conflict (company_id) do update set internal_quote = excluded.internal_quote, send_quote_to_client = excluded.send_quote_to_client,
-    direct_booking = excluded.direct_booking, pending_roster_allowed = excluded.pending_roster_allowed, ceco_required = excluded.ceco_required,
+    direct_booking = excluded.direct_booking, pending_roster_allowed = excluded.pending_roster_allowed, ceco_required = excluded.ceco_required, ceco_mode = excluded.ceco_mode,
     doc_tracking = excluded.doc_tracking, notes = excluded.notes, version = ct.version + 1, updated_at = now(), updated_by = excluded.updated_by
   returning version into ver;
   delete from public.hostal_company_doc_groups where company_id = p_company_id;
@@ -297,12 +371,14 @@ end $$;
 create or replace function public.hostal_emp_add_doc_ref(p_reservation_id bigint, p_kind text, p_reference text, p_doc_date date, p_origin text,
   p_guest_id bigint default null, p_notes text default null, p_actor text default null) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare r public.hostal_reservations; v_id bigint; v_ref text := btrim(coalesce(p_reference,'')); v_cat text; v_org text := p_origin; v_notes text := nullif(btrim(coalesce(p_notes,'')),'');
+declare r public.hostal_reservations; tt public.hostal_reservation_doc_terms; v_id bigint; v_ref text := btrim(coalesce(p_reference,'')); v_cat text; v_org text := p_origin; v_notes text := nullif(btrim(coalesce(p_notes,'')),'');
 begin
   perform pg_advisory_xact_lock(hashtext('hostal_emp_doc'), (p_reservation_id % 2147483647)::int);
   select * into r from public.hostal_reservations where id = p_reservation_id;
   if not found then raise exception 'RESERVA_NO_EXISTE' using errcode = 'P0002'; end if;
   if r.status in ('cancelled','cancelada','rechazada','blocked') then raise exception 'RESERVA_NO_APLICA' using errcode = '22023'; end if;
+  select * into tt from public.hostal_reservation_doc_terms where reservation_id = p_reservation_id;
+  if found and tt.tracking and tt.company_id is distinct from r.company_id then raise exception 'REVISION_EMPRESA_PENDIENTE' using errcode = '22023'; end if;
   if p_kind is null or p_kind not in ('oc','hes','ceco','factura','boleta','constancia_alojamiento','guia_despacho_externa','confirmacion_empresa','otro_respaldo') then raise exception 'TIPO_INVALIDO' using errcode = '22023'; end if;
   if char_length(v_ref) = 0 or char_length(v_ref) > 80 then raise exception 'REFERENCIA_INVALIDA' using errcode = '22023'; end if;
   if v_notes is not null and char_length(v_notes) > 500 then raise exception 'REFERENCIA_INVALIDA' using errcode = '22023'; end if;
@@ -346,21 +422,23 @@ begin
 end $$;
 
 -- 8.4 Ajuste JUSTIFICADO de los requisitos de UNA operación (no cambia la empresa ni otras operaciones)
-create or replace function public.hostal_emp_adjust_reservation_terms(p_reservation_id bigint, p_tracking boolean, p_ceco_required boolean, p_groups jsonb, p_reason text, p_actor text default null) returns jsonb
+create or replace function public.hostal_emp_adjust_reservation_terms(p_reservation_id bigint, p_tracking boolean, p_ceco_required boolean, p_groups jsonb, p_reason text, p_actor text default null, p_ceco_mode text default null) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare t public.hostal_reservation_doc_terms; v_reason text := btrim(coalesce(p_reason,'')); groups jsonb;
+declare t public.hostal_reservation_doc_terms; v_reason text := btrim(coalesce(p_reason,'')); groups jsonb; v_cm text;
 begin
   select * into t from public.hostal_reservation_doc_terms where reservation_id = p_reservation_id for update;
   if not found then raise exception 'SIN_CONDICIONES' using errcode = 'P0002'; end if;
   if char_length(v_reason) < 10 or char_length(v_reason) > 300 then raise exception 'MOTIVO_INVALIDO' using errcode = '22023'; end if;
   if p_tracking is null or p_ceco_required is null then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
+  if p_ceco_mode is not null and p_ceco_mode not in ('reserva','pasajero') then raise exception 'TERMINOS_INVALIDOS' using errcode = '22023'; end if;
+  v_cm := coalesce(p_ceco_mode, t.ceco_mode);
   groups := public.hostal_emp_clean_groups(p_groups);
-  update public.hostal_reservation_doc_terms set tracking = p_tracking, ceco_required = p_ceco_required, required_groups = groups,
+  update public.hostal_reservation_doc_terms set tracking = p_tracking, ceco_required = p_ceco_required, ceco_mode = v_cm, required_groups = groups,
          adjusted_at = now(), adjusted_by = p_actor, adjust_reason = v_reason where reservation_id = p_reservation_id;
   insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
   values (p_reservation_id, t.company_id, 'terms_adjusted', p_actor, jsonb_build_object('reason', v_reason,
-     'before', jsonb_build_object('tracking', t.tracking, 'ceco_required', t.ceco_required, 'required_groups', t.required_groups),
-     'after',  jsonb_build_object('tracking', p_tracking, 'ceco_required', p_ceco_required, 'required_groups', groups)));
+     'before', jsonb_build_object('tracking', t.tracking, 'ceco_required', t.ceco_required, 'ceco_mode', t.ceco_mode, 'required_groups', t.required_groups),
+     'after',  jsonb_build_object('tracking', p_tracking, 'ceco_required', p_ceco_required, 'ceco_mode', v_cm, 'required_groups', groups)));
   return jsonb_build_object('result', 'ajustado');
 end $$;
 
@@ -375,6 +453,73 @@ begin
   if not public.hostal_emp_is_service(r.status, r.fulfillment_type) then raise exception 'RESERVA_NO_APLICA' using errcode = '22023'; end if;
   if public.hostal_emp_snapshot_reservation(p_reservation_id, 'revision_historica', p_actor) then return jsonb_build_object('result', 'incorporada'); end if;
   return jsonb_build_object('result', 'empresa_sin_seguimiento');
+end $$;
+
+-- 8.5b Resolver EXPLÍCITAMENTE el cambio de empresa de una reserva con documentos (revisión pendiente).
+--   nuevas_condiciones : la reserva adopta las condiciones de la empresa actual; los documentos anteriores se CONSERVAN con su empresa original y dejan de satisfacer requisitos.
+--   sin_seguimiento    : la operación queda sin seguimiento documental (excepción justificada; la autoriza solo el superadministrador en la API).
+create or replace function public.hostal_emp_resolve_company_change(p_reservation_id bigint, p_action text, p_reason text, p_actor text default null) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare t public.hostal_reservation_doc_terms; r public.hostal_reservations; ct public.hostal_company_terms; v_reason text := btrim(coalesce(p_reason,'')); grp jsonb;
+begin
+  perform pg_advisory_xact_lock(hashtext('hostal_emp_doc'), (p_reservation_id % 2147483647)::int);
+  select * into r from public.hostal_reservations where id = p_reservation_id;
+  if not found then raise exception 'RESERVA_NO_EXISTE' using errcode = 'P0002'; end if;
+  select * into t from public.hostal_reservation_doc_terms where reservation_id = p_reservation_id for update;
+  if not found then raise exception 'SIN_CONDICIONES' using errcode = 'P0002'; end if;
+  if char_length(v_reason) < 10 or char_length(v_reason) > 300 then raise exception 'MOTIVO_INVALIDO' using errcode = '22023'; end if;
+  if not t.tracking or t.company_id is not distinct from r.company_id then return jsonb_build_object('result', 'sin_revision'); end if;
+  if p_action = 'nuevas_condiciones' then
+    if r.company_id is null then raise exception 'EMPRESA_SIN_SEGUIMIENTO' using errcode = '22023'; end if;
+    select * into ct from public.hostal_company_terms where company_id = r.company_id;
+    if not found or not ct.doc_tracking then raise exception 'EMPRESA_SIN_SEGUIMIENTO' using errcode = '22023'; end if;
+    grp := public.hostal_emp_company_groups(r.company_id);
+    update public.hostal_reservation_doc_terms set company_id = r.company_id, origin = 'cambio_empresa', tracking = true, ceco_required = ct.ceco_required, ceco_mode = ct.ceco_mode,
+           required_groups = grp, company_terms_version = ct.version, snapshot_at = now(), snapshot_by = p_actor, adjusted_at = null, adjusted_by = null, adjust_reason = null
+     where reservation_id = p_reservation_id;
+  elsif p_action = 'sin_seguimiento' then
+    update public.hostal_reservation_doc_terms set tracking = false, adjusted_at = now(), adjusted_by = p_actor, adjust_reason = v_reason where reservation_id = p_reservation_id;
+  else
+    raise exception 'ACCION_INVALIDA' using errcode = '22023';
+  end if;
+  insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
+  values (p_reservation_id, r.company_id, 'company_change_resolved', p_actor, jsonb_build_object('action', p_action, 'reason', v_reason, 'from_company_id', t.company_id, 'to_company_id', r.company_id,
+          'previous_terms', jsonb_build_object('tracking', t.tracking, 'ceco_required', t.ceco_required, 'ceco_mode', t.ceco_mode, 'required_groups', t.required_groups)));
+  return jsonb_build_object('result', 'resuelto', 'action', p_action);
+end $$;
+
+-- 8.5c Incorporación SUPERVISADA de las estadías vigentes de una empresa ya configurada.
+--   Alcance: operaciones INTERNAL sin copia de condiciones, de esa empresa, que siguen en curso (alojados: checked_in) o por llegar (confirmed con salida >= hoy).
+--   NO incluye historia finalizada. No marca ningún documento como recibido. Se confirma con la cantidad que el usuario vio (si cambió, no se aplica).
+create or replace function public.hostal_emp_incorporation_scope(p_company_id bigint) returns table (reservation_id bigint, code text, status text, check_in date, check_out date, room_code text, guest_name text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select x.id, x.code, x.status, x.check_in, x.check_out, rm.code, g.full_name
+  from public.hostal_reservations x
+  join public.hostal_company_terms ct on ct.company_id = x.company_id and ct.doc_tracking
+  left join public.hostal_rooms rm on rm.id = x.room_id
+  left join public.hostal_guests g on g.id = x.guest_id
+  where x.company_id = p_company_id and coalesce(x.fulfillment_type,'INTERNAL') = 'INTERNAL'
+    and (x.status = 'checked_in' or (x.status = 'confirmed' and x.check_out >= current_date))
+    and not exists (select 1 from public.hostal_reservation_doc_terms t where t.reservation_id = x.id)
+  order by x.check_in, x.id
+$$;
+
+create or replace function public.hostal_emp_incorporate_current(p_company_id bigint, p_expected integer, p_actor text default null) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare ct public.hostal_company_terms; ids bigint[]; v_id bigint; v_n integer := 0;
+begin
+  perform 1 from public.hostal_companies where id = p_company_id for update;
+  if not found then raise exception 'EMPRESA_NO_EXISTE' using errcode = 'P0002'; end if;
+  select * into ct from public.hostal_company_terms where company_id = p_company_id;
+  if not found or not ct.doc_tracking then raise exception 'EMPRESA_SIN_SEGUIMIENTO' using errcode = '22023'; end if;
+  select coalesce(array_agg(s.reservation_id order by s.reservation_id), '{}') into ids from public.hostal_emp_incorporation_scope(p_company_id) s;
+  if p_expected is null or p_expected <> coalesce(array_length(ids, 1), 0) then raise exception 'ALCANCE_CAMBIO' using errcode = '22023'; end if;
+  foreach v_id in array ids loop
+    if public.hostal_emp_snapshot_reservation(v_id, 'incorporacion_vigente', p_actor) then v_n := v_n + 1; end if;
+  end loop;
+  insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
+  values (null, p_company_id, 'historical_incorporated', p_actor, jsonb_build_object('batch', true, 'origin', 'incorporacion_vigente', 'count', v_n, 'company_terms_version', ct.version));
+  return jsonb_build_object('result', 'incorporadas', 'count', v_n);
 end $$;
 
 -- 8.6 Comprobación documental previa al check-out (la exige el servidor ANTES de cambiar el estado)
@@ -402,21 +547,25 @@ end $$;
 
 -- 8.7 Tablero: reservas con documentación pendiente (el cálculo de horas se hace en el servidor con la zona horaria del hostal)
 --   p_horizon: fecha máxima de salida a considerar (hoy + 2 días); incluye TODAS las ya vencidas/retiradas sin resolver.
-create or replace function public.hostal_emp_doc_control(p_horizon date) returns table (
+create or replace function public.hostal_emp_doc_control(p_horizon date, p_limit integer default 1000, p_offset integer default 0) returns table (
   reservation_id bigint, code text, status text, check_in date, check_out date, room_code text, company_id bigint, company_name text,
-  guest_name text, commercial_missing jsonb, ceco_missing boolean, tax_pending boolean, terms_origin text, adjusted boolean)
+  guest_name text, commercial_missing jsonb, ceco_missing boolean, company_review boolean, tax_pending boolean, invoice_status text, ceco_mode text,
+  ceco_missing_guests jsonb, ceco_unidentified integer, terms_origin text, adjusted boolean)
 language sql stable security definer set search_path = public, pg_temp as $$
   select x.id, x.code, x.status, x.check_in, x.check_out, rm.code, x.company_id, coalesce(c.name, x.company_name_snapshot), g.full_name,
-         m->'commercial_missing', (m->>'ceco_missing')::boolean, (m->>'tax_pending')::boolean, t.origin, t.adjusted_at is not null
+         mm.m->'commercial_missing', (mm.m->>'ceco_missing')::boolean, (mm.m->>'company_review')::boolean, (mm.m->>'tax_pending')::boolean, mm.m->>'invoice_status',
+         mm.m->>'ceco_mode', mm.m->'ceco_missing_guests', (mm.m->>'ceco_unidentified')::integer, t.origin, t.adjusted_at is not null
   from public.hostal_reservation_doc_terms t
   join public.hostal_reservations x on x.id = t.reservation_id
   left join public.hostal_rooms rm on rm.id = x.room_id
   left join public.hostal_companies c on c.id = x.company_id
   left join public.hostal_guests g on g.id = x.guest_id
   cross join lateral (select public.hostal_emp_missing(x.id) m) mm
-  where t.tracking and public.hostal_emp_is_service(x.status, x.fulfillment_type) and x.check_out <= p_horizon
-    and public.hostal_emp_has_missing(mm.m)
+  where t.tracking and public.hostal_emp_is_service(x.status, x.fulfillment_type)
+    and ((x.check_out <= p_horizon and public.hostal_emp_has_missing(mm.m))                       -- documentación pendiente (comercial, CECO o cambio de empresa)
+      or (x.status = 'checked_out' and (mm.m->>'tax_pending')::boolean))                          -- facturación pendiente de una estadía finalizada (seguimiento administrativo independiente)
   order by x.check_out, x.id
+  limit greatest(least(coalesce(p_limit, 1000), 5000), 1) offset greatest(coalesce(p_offset, 0), 0)
 $$;
 
 -- 8.8 Verificación documental PENDIENTE (el servidor no pudo comprobar la documentación al registrar el check-out).
@@ -469,7 +618,7 @@ begin
   return jsonb_build_object('result', 'verificada', 'missing', m);
 end $$;
 
-create or replace function public.hostal_emp_pending_verifications() returns table (
+create or replace function public.hostal_emp_pending_verifications(p_limit integer default 1000, p_offset integer default 0) returns table (
   reservation_id bigint, code text, status text, check_in date, check_out date, room_code text, company_id bigint, company_name text,
   guest_name text, pending_since timestamptz, context text)
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -485,21 +634,28 @@ language sql stable security definer set search_path = public, pg_temp as $$
   left join public.hostal_guests g on g.id = x.guest_id
   where e.event = 'verificacion_pendiente' and x.status = 'checked_out'
   order by e.created_at, x.id
+  limit greatest(least(coalesce(p_limit, 1000), 5000), 1) offset greatest(coalesce(p_offset, 0), 0)
 $$;
 
 -- ---------------------------------------------------------------------------------------------------------------------------
 -- 9. Permisos de las funciones: solo service_role
 -- ---------------------------------------------------------------------------------------------------------------------------
-revoke all on function public.hostal_emp_events_append_only(), public.hostal_emp_snapshot_trg(), public.hostal_emp_snapshot_reservation(bigint,text,text),
+revoke all on function public.hostal_emp_events_append_only(), public.hostal_emp_snapshot_trg(), public.hostal_emp_archive_on_delete_trg(), public.hostal_emp_snapshot_reservation(bigint,text,text),
   public.hostal_emp_missing(bigint), public.hostal_emp_company_groups(bigint), public.hostal_emp_clean_groups(jsonb), public.hostal_emp_is_service(text,text),
   public.hostal_emp_has_missing(jsonb), public.hostal_emp_ver_state(bigint), public.hostal_emp_resolve_verification(bigint,bigint,jsonb,text) from public, anon, authenticated;
 revoke all on function public.hostal_emp_set_company_terms(bigint,jsonb,jsonb,text), public.hostal_emp_add_doc_ref(bigint,text,text,date,text,bigint,text,text),
-  public.hostal_emp_invalidate_doc_ref(bigint,text,text), public.hostal_emp_adjust_reservation_terms(bigint,boolean,boolean,jsonb,text,text),
-  public.hostal_emp_incorporate_historical(bigint,text), public.hostal_emp_checkout_review(bigint,boolean,text,text), public.hostal_emp_doc_control(date),
-  public.hostal_emp_mark_verification_pending(bigint,text,text), public.hostal_emp_verify_pending(bigint,text), public.hostal_emp_pending_verifications()
+  public.hostal_emp_invalidate_doc_ref(bigint,text,text), public.hostal_emp_adjust_reservation_terms(bigint,boolean,boolean,jsonb,text,text,text),
+  public.hostal_emp_incorporate_historical(bigint,text), public.hostal_emp_resolve_company_change(bigint,text,text,text),
+  public.hostal_emp_incorporation_scope(bigint), public.hostal_emp_incorporate_current(bigint,integer,text),
+  public.hostal_emp_checkout_review(bigint,boolean,text,text), public.hostal_emp_doc_control(date,integer,integer),
+  public.hostal_emp_mark_verification_pending(bigint,text,text), public.hostal_emp_verify_pending(bigint,text), public.hostal_emp_pending_verifications(integer,integer)
   from public, anon, authenticated;
 grant execute on function public.hostal_emp_set_company_terms(bigint,jsonb,jsonb,text), public.hostal_emp_add_doc_ref(bigint,text,text,date,text,bigint,text,text),
-  public.hostal_emp_invalidate_doc_ref(bigint,text,text), public.hostal_emp_adjust_reservation_terms(bigint,boolean,boolean,jsonb,text,text),
-  public.hostal_emp_incorporate_historical(bigint,text), public.hostal_emp_checkout_review(bigint,boolean,text,text), public.hostal_emp_doc_control(date),
-  public.hostal_emp_mark_verification_pending(bigint,text,text), public.hostal_emp_verify_pending(bigint,text), public.hostal_emp_pending_verifications(),
-  public.hostal_emp_missing(bigint), public.hostal_emp_has_missing(jsonb), public.hostal_emp_is_service(text,text) to service_role;   -- las dos últimas son funciones puras (sin acceso a datos)
+  public.hostal_emp_invalidate_doc_ref(bigint,text,text), public.hostal_emp_adjust_reservation_terms(bigint,boolean,boolean,jsonb,text,text,text),
+  public.hostal_emp_incorporate_historical(bigint,text), public.hostal_emp_resolve_company_change(bigint,text,text,text),
+  public.hostal_emp_incorporation_scope(bigint), public.hostal_emp_incorporate_current(bigint,integer,text),
+  public.hostal_emp_checkout_review(bigint,boolean,text,text), public.hostal_emp_doc_control(date,integer,integer),
+  public.hostal_emp_mark_verification_pending(bigint,text,text), public.hostal_emp_verify_pending(bigint,text), public.hostal_emp_pending_verifications(integer,integer),
+  public.hostal_emp_missing(bigint), public.hostal_emp_has_missing(jsonb), public.hostal_emp_is_service(text,text) to service_role;   -- las tres últimas son funciones de solo lectura / puras
+
+commit;

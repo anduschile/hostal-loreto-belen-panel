@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BUCKET_LABEL, type Classified, type PendingVerification, type Summary } from "@/lib/docs/exitControl";
+import { BUCKET_LABEL, type Classified, type ControlRow, type PendingVerification, type Summary } from "@/lib/docs/exitControl";
 import VerifyButton from "@/components/docs/VerifyButton";
 import { describeMissing } from "@/lib/docs/kinds";
 import { HOSTAL_TZ } from "@/lib/docs/config";
@@ -22,7 +22,7 @@ function Row({ r }: { r: Classified }) {
             <span className="min-w-32">{r.guest_name ?? "Sin titular"}</span>
             <span className="text-slate-600">Hab. {r.room_code ?? "—"}</span>
             <span className="text-slate-600">{r.bucket === "retirado" ? "Salida" : "Salida prevista"}: {when(r.exit_at)}</span>
-            <span className="flex-1 min-w-40 text-red-800">Falta: {describeMissing(r.commercial_missing, r.ceco_missing)}</span>
+            <span className="flex-1 min-w-40 text-red-800">Falta: {describeMissing(r.commercial_missing, r.ceco_missing, { companyReview: r.company_review, cecoGuests: r.ceco_missing_guests?.length, cecoUnidentified: r.ceco_unidentified })}</span>
             <span className="flex gap-2">
                 <Link href={`/panel/reservas?from=${r.check_in.slice(0, 10)}&to=${r.check_out.slice(0, 10)}&codigo=${encodeURIComponent(r.code ?? "")}`} className="px-2.5 py-1 border border-slate-300 rounded-md bg-white hover:bg-slate-50">Reserva {r.code}</Link>
                 <Link href={`/panel/documentos?reserva=${r.reservation_id}`} className="px-2.5 py-1 border border-blue-400 rounded-md bg-blue-50 text-blue-900 hover:bg-blue-100">Gestionar documentos</Link>
@@ -41,6 +41,22 @@ function Section({ title, tone, items, count, limit }: { title: string; tone: st
             )}
             {limit && count > shown.length && <p className="mt-1 text-xs">Se muestran {shown.length} de {count}. <Link className="underline" href="/panel/documentos">Ver todas</Link></p>}
         </div>
+    );
+}
+
+const INVOICE_LABEL: Record<string, string> = { pending: "Sin facturar", partial: "Facturación parcial" };
+function BillingRow({ r }: { r: ControlRow }) {
+    return (
+        <li className="py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="billing-row">
+            <span className="text-xs rounded-full border px-2 py-0.5 bg-sky-100 text-sky-900 border-sky-300">{INVOICE_LABEL[r.invoice_status ?? "pending"] ?? "Facturación pendiente"}</span>
+            <span className="font-medium min-w-28">{r.company_name ?? "Sin empresa"}</span>
+            <span className="min-w-32">{r.guest_name ?? "Sin titular"}</span>
+            <span className="text-slate-600">Hab. {r.room_code ?? "—"}</span>
+            <span className="text-slate-600">Salida: {r.check_out.slice(0, 10)}</span>
+            <span className="flex gap-2 ml-auto">
+                <Link href={`/panel/reservas?from=${r.check_in.slice(0, 10)}&to=${r.check_out.slice(0, 10)}&codigo=${encodeURIComponent(r.code ?? "")}`} className="px-2.5 py-1 border border-slate-300 rounded-md bg-white hover:bg-slate-50">Reserva {r.code}</Link>
+            </span>
+        </li>
     );
 }
 
@@ -73,6 +89,14 @@ export default function DocControlList({ summary, limit }: { summary: Summary; l
                 </div>
             )}
             <Section title="Estadías finalizadas pendientes de regularizar" tone="border-slate-300 bg-slate-50 text-slate-900" items={summary.retiradas} count={summary.counts.retiradas} limit={limit} />
+            {summary.counts.facturacion > 0 && (
+                <div className="rounded-md border p-3 border-sky-300 bg-sky-50 text-sky-950" data-testid="doc-section-facturacion">
+                    <h3 className="font-semibold mb-1">Facturación pendiente de estadías finalizadas ({summary.counts.facturacion})</h3>
+                    <p className="text-xs mb-1">Seguimiento administrativo independiente de la documentación: no implica incumplimiento tributario y se actualiza solo desde el módulo de facturación.</p>
+                    <ul className="divide-y divide-black/10">{(limit ? summary.facturacion.slice(0, limit) : summary.facturacion).map((r) => <BillingRow key={r.reservation_id} r={r} />)}</ul>
+                    {limit && summary.facturacion.length > limit && <p className="mt-1 text-xs">Se muestran {limit} de {summary.facturacion.length}. <Link className="underline" href="/panel/documentos">Ver todas</Link></p>}
+                </div>
+            )}
         </div>
     );
 }

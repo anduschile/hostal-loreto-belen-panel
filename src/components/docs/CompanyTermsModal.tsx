@@ -7,7 +7,7 @@ import { KIND_LABEL, REQUIRABLE_KINDS, describeGroups, type RequirableKind } fro
 
 // LB-EMP-01A — Condiciones comerciales y administrativas de UNA empresa (por id). Solo superadmin modifica; recepción consulta.
 type Terms = {
-    internal_quote: boolean; send_quote_to_client: boolean; direct_booking: boolean; pending_roster_allowed: boolean; ceco_required: boolean; doc_tracking: boolean;
+    internal_quote: boolean; send_quote_to_client: boolean; direct_booking: boolean; pending_roster_allowed: boolean; ceco_required: boolean; ceco_mode: "reserva" | "pasajero"; doc_tracking: boolean;
     notes: string | null; groups: string[][]; version: number | null; configured: boolean;
 };
 const FLAGS: { key: keyof Pick<Terms, "internal_quote" | "send_quote_to_client" | "direct_booking" | "pending_roster_allowed" | "ceco_required" | "doc_tracking">; label: string; hint: string }[] = [
@@ -23,6 +23,10 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
     const [t, setT] = useState<Terms | null>(null);
     const [err, setErr] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    // Incorporación supervisada de estadías vigentes (solo para una empresa YA guardada con seguimiento activo)
+    const [savedTracking, setSavedTracking] = useState(false);
+    const [scope, setScope] = useState<null | { count: number; rows: { reservation_id: number; code: string | null; status: string; check_in: string; check_out: string; room_code: string | null; guest_name: string | null }[] }>(null);
+    const [incBusy, setIncBusy] = useState(false);
 
     useEffect(() => {
         let alive = true;
@@ -31,7 +35,7 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
                 const res = await fetch(`/api/companies/${company.id}/terms`);
                 const j = await res.json().catch(() => ({}));
                 if (!res.ok || j.ok === false) throw new Error(j.error || "No se pudieron cargar las condiciones");
-                if (alive) setT(j.data);
+                if (alive) { setT({ ...j.data, ceco_mode: j.data.ceco_mode ?? "reserva" }); setSavedTracking(!!j.data.configured && !!j.data.doc_tracking); }
             } catch (e: any) { if (alive) setErr(e.message); }
         })();
         return () => { alive = false; };
@@ -43,6 +47,27 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
         groups[gi] = on ? [...new Set([...groups[gi], kind])] : groups[gi].filter((k) => k !== kind);
         return { ...cur, groups: groups.filter((g) => g.length > 0) };
     });
+
+    const reviewScope = async () => {
+        setIncBusy(true);
+        try {
+            const res = await fetch(`/api/companies/${company.id}/terms/incorporate`);
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok || j.ok === false) throw new Error(j.error || "No se pudo calcular el alcance");
+            setScope({ count: j.count, rows: j.rows });
+        } catch (e: any) { toast.error(e.message); } finally { setIncBusy(false); }
+    };
+    const incorporate = async () => {
+        if (!scope) return;
+        setIncBusy(true);
+        try {
+            const res = await fetch(`/api/companies/${company.id}/terms/incorporate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expected: scope.count }) });
+            const j = await res.json().catch(() => ({}));
+            if (!res.ok || j.ok === false) throw new Error(j.error || "No se pudo incorporar");
+            toast.success(`${j.count} estadía(s) vigente(s) incorporadas al control documental. Ningún documento se marcó como recibido.`);
+            setScope(null);
+        } catch (e: any) { toast.error(e.message); setScope(null); } finally { setIncBusy(false); }
+    };
 
     const save = async () => {
         if (!t) return;
@@ -81,6 +106,16 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
                                 ))}
                             </div>
 
+                            {t.ceco_required && (
+                                <label className="block">Modalidad de CECO
+                                    <select disabled={!canEdit} value={t.ceco_mode} onChange={(e) => setT({ ...t, ceco_mode: e.target.value as "reserva" | "pasajero" })} className="mt-1 w-full rounded border border-gray-300 p-2">
+                                        <option value="reserva">Común de la reserva (basta un CECO vigente)</option>
+                                        <option value="pasajero">Individual por pasajero (un CECO por cada pasajero identificado)</option>
+                                    </select>
+                                    <span className="text-xs text-gray-500">En la modalidad individual los acompañantes sin identificar quedan como pendiente; nunca se vinculan por nombre.</span>
+                                </label>
+                            )}
+
                             <fieldset className="rounded border border-gray-200 p-3" disabled={!t.doc_tracking || !canEdit}>
                                 <legend className="px-1 font-medium text-gray-900">Documentación comercial requerida antes de la salida</legend>
                                 <p className="text-xs text-gray-500 mb-2">Cada fila es un grupo: basta <b>uno</b> de los marcados (O). Todos los grupos deben cumplirse (Y). Ej.: una fila con OC y HES = «OC o HES»; dos filas, una con OC y otra con HES = «OC y HES».</p>
@@ -94,6 +129,29 @@ export default function CompanyTermsModal({ company, canEdit, onClose }: { compa
                                 ))}
                                 <p className="mt-2 text-xs text-gray-600">Resultado: <b>{describeGroups(t.groups)}</b>{t.ceco_required ? " · CECO requerido" : ""}</p>
                             </fieldset>
+
+                            {canEdit && savedTracking && (
+                                <div className="rounded border border-sky-200 bg-sky-50 p-3" data-testid="incorporar-vigentes">
+                                    <p className="font-medium text-gray-900">Incorporar estadías vigentes al control</p>
+                                    <p className="text-xs text-gray-600 mb-2">Para las reservas de esta empresa que ya existían antes de configurarla: pasajeros alojados ahora y reservas confirmadas próximas. No incluye la historia finalizada ni marca documentos como recibidos.</p>
+                                    {!scope ? (
+                                        <button type="button" onClick={reviewScope} disabled={incBusy} className="rounded border border-sky-500 bg-white px-3 py-1.5 text-sky-900 hover:bg-sky-100 disabled:opacity-50">{incBusy ? "Calculando…" : "Revisar alcance"}</button>
+                                    ) : scope.count === 0 ? (
+                                        <p className="text-gray-700">No hay estadías vigentes por incorporar. <button type="button" className="underline" onClick={() => setScope(null)}>Cerrar</button></p>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            <p><b>{scope.count}</b> estadía(s) se incorporarán{scope.count > scope.rows.length ? ` (se muestran ${scope.rows.length})` : ""}:</p>
+                                            <ul className="max-h-32 overflow-y-auto text-xs text-gray-700 list-disc pl-4">
+                                                {scope.rows.map((r) => <li key={r.reservation_id}>{r.code} · {r.guest_name ?? "sin titular"} · Hab. {r.room_code ?? "—"} · {r.check_in} → {r.check_out} · {r.status === "checked_in" ? "alojado" : "confirmada"}</li>)}
+                                            </ul>
+                                            <div className="flex gap-2">
+                                                <button type="button" onClick={incorporate} disabled={incBusy} className="rounded bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800 disabled:opacity-50">Incorporar {scope.count} estadía(s)</button>
+                                                <button type="button" onClick={() => setScope(null)} className="rounded border border-gray-300 px-3 py-1.5 hover:bg-white">Cancelar</button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                             <label className="block">Notas internas
                                 <textarea disabled={!canEdit} value={t.notes ?? ""} maxLength={500} rows={2} onChange={(e) => setT({ ...t, notes: e.target.value })} className="mt-1 w-full rounded border border-gray-300 p-2" />

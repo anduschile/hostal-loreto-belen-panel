@@ -26,6 +26,11 @@ const RPC_ERRORS: Record<string, [number, string]> = {
     TERMINOS_INVALIDOS: [400, "Las condiciones enviadas no son válidas."],
     GRUPOS_INVALIDOS: [400, "Los grupos de documentos requeridos no son válidos."],
     REQUISITOS_SIN_SEGUIMIENTO: [400, "Para exigir CECO o documentos hay que activar el seguimiento documental."],
+    REVISION_EMPRESA_PENDIENTE: [409, "La reserva cambió de empresa: resuelva primero la revisión del cambio de empresa antes de registrar documentos."],
+    EMPRESA_SIN_SEGUIMIENTO: [409, "La empresa no tiene el seguimiento documental activo."],
+    ACCION_INVALIDA: [400, "Acción no válida."],
+    ALCANCE_CAMBIO: [409, "El alcance cambió desde que lo revisó. Vuelva a revisar la cantidad de estadías antes de confirmar."],
+    DEMASIADAS_FILAS: [500, "El control documental devolvió demasiadas filas para calcularse con exactitud."],
 };
 export class DocError extends Error {
     constructor(public code: string, public status: number, message: string) { super(message); }
@@ -50,21 +55,47 @@ export type DocRef = {
     origin: string; status: "vigente" | "invalidado"; notes: string | null; created_by: string | null; created_at: string;
     invalidated_at: string | null; invalidated_by: string | null; invalid_reason: string | null;
 };
-export type Missing = { tracked: boolean; commercial_missing: string[][]; ceco_missing: boolean; tax_pending: boolean };
+export type Missing = {
+    tracked: boolean; commercial_missing: string[][]; ceco_missing: boolean; tax_pending: boolean;
+    /** La reserva cambió de empresa y las condiciones guardadas son de otra: ningún documento satisface hasta resolverlo. */
+    company_review: boolean; invoice_status: string | null;
+    ceco_mode: "reserva" | "pasajero"; ceco_missing_guests: number[]; ceco_unidentified: number; ceco_orphan_refs: number;
+};
 export type ReservationTerms = {
-    company_id: number; origin: string; tracking: boolean; ceco_required: boolean; required_groups: string[][];
+    company_id: number; origin: string; tracking: boolean; ceco_required: boolean; ceco_mode: "reserva" | "pasajero"; required_groups: string[][];
     company_terms_version: number | null; snapshot_at: string; adjusted_at: string | null; adjust_reason: string | null;
 };
 
-/** Salidas con documentación pendiente hasta `horizon` (incluye las ya vencidas y las ya retiradas sin regularizar). */
+/** Páginas de las RPC de lectura. PostgREST/Supabase limita en silencio las filas por respuesta (por omisión 1000, configurable en el proyecto):
+ *  se pagina con p_limit/p_offset y se AVANZA por las filas realmente recibidas (no por el tamaño pedido), de modo que un tope menor no trunca el resultado.
+ *  Se corta solo con una página vacía; si se supera MAX_ROWS se lanza error en vez de mostrar un conteo incompleto. */
+export const PAGE_SIZE = 1000;
+export const MAX_ROWS = 50_000;
+async function callAll<T extends { reservation_id: number }>(db: Db, fn: string, args: Record<string, unknown>): Promise<T[]> {
+    const byId = new Map<number, T>();   // una reserva nunca se repite (la paginación por desplazamiento podría solapar páginas si los datos cambian a mitad)
+    let offset = 0;
+    for (;;) {
+        const page = (await call<T[] | null>(db, fn, { ...args, p_limit: PAGE_SIZE, p_offset: offset })) ?? [];
+        if (page.length === 0) break;
+        for (const r of page) byId.set(r.reservation_id, r);
+        offset += page.length;
+        if (offset > MAX_ROWS) throw new DocError("DEMASIADAS_FILAS", 500, RPC_ERRORS.DEMASIADAS_FILAS[1]);
+    }
+    return [...byId.values()];
+}
+
+/** Salidas con documentación pendiente hasta `horizon` (incluye las ya vencidas y las ya retiradas sin regularizar) y estadías finalizadas con facturación pendiente. */
 export async function getDocControl(horizon: string, db: Db = real()): Promise<ControlRow[]> {
-    const rows = await call<ControlRow[] | null>(db, "hostal_emp_doc_control", { p_horizon: horizon });
-    return (rows ?? []).map((r) => ({ ...r, commercial_missing: (r.commercial_missing ?? []) as string[][] }));
+    const rows = await callAll<ControlRow>(db, "hostal_emp_doc_control", { p_horizon: horizon });
+    return rows.map((r) => ({
+        ...r, commercial_missing: (r.commercial_missing ?? []) as string[][], ceco_missing: !!r.ceco_missing, company_review: !!r.company_review, tax_pending: !!r.tax_pending,
+        ceco_missing_guests: ((r.ceco_missing_guests ?? []) as unknown[]).map(Number), ceco_unidentified: Number(r.ceco_unidentified ?? 0), ceco_mode: r.ceco_mode ?? "reserva",
+    }));
 }
 
 /** Check-outs cuya comprobación documental no pudo hacerse (fallo técnico) y siguen sin verificarse. Un fallo NO equivale a «completo». */
 export async function getPendingVerifications(db: Db = real()): Promise<PendingVerification[]> {
-    return (await call<PendingVerification[] | null>(db, "hostal_emp_pending_verifications", {})) ?? [];
+    return callAll<PendingVerification>(db, "hostal_emp_pending_verifications", {});
 }
 export async function markVerificationPending(reservationId: number, context: string, actor: string, db: Db = real()): Promise<{ result: "registrada" | "ya_pendiente" | "no_aplica" }> {
     return call(db, "hostal_emp_mark_verification_pending", { p_reservation_id: reservationId, p_context: context, p_actor: actor });
@@ -77,6 +108,22 @@ export async function verifyPending(reservationId: number, actor: string, db: Db
 export async function loadControl(horizon: string, db: Db = real()): Promise<{ rows: ControlRow[]; pending: PendingVerification[] }> {
     const [rows, pending] = await Promise.all([getDocControl(horizon, db), getPendingVerifications(db)]);
     return { rows, pending };
+}
+
+export type CompanyChangeAction = "nuevas_condiciones" | "sin_seguimiento";
+/** Resuelve EXPLÍCITAMENTE la revisión pendiente tras un cambio de empresa (con motivo, usuario y fecha en el historial). */
+export async function resolveCompanyChange(reservationId: number, action: CompanyChangeAction, reason: string, actor: string, db: Db = real()): Promise<{ result: "resuelto" | "sin_revision"; action?: string }> {
+    return call(db, "hostal_emp_resolve_company_change", { p_reservation_id: reservationId, p_action: action, p_reason: reason, p_actor: actor });
+}
+
+export type ScopeRow = { reservation_id: number; code: string | null; status: string; check_in: string; check_out: string; room_code: string | null; guest_name: string | null };
+/** Alcance de la incorporación supervisada: estadías vigentes (alojados y confirmadas próximas) de una empresa configurada, aún sin condiciones. */
+export async function incorporationScope(companyId: number, db: Db = real()): Promise<ScopeRow[]> {
+    return (await call<ScopeRow[] | null>(db, "hostal_emp_incorporation_scope", { p_company_id: companyId })) ?? [];
+}
+/** Aplica la incorporación SOLO si la cantidad confirmada coincide con el alcance real (ALCANCE_CAMBIO si no). */
+export async function incorporateCurrent(companyId: number, expected: number, actor: string, db: Db = real()): Promise<{ result: string; count: number }> {
+    return call(db, "hostal_emp_incorporate_current", { p_company_id: companyId, p_expected: expected, p_actor: actor });
 }
 
 export async function getMissing(reservationId: number, db: Db = real()): Promise<Missing> {
@@ -135,8 +182,8 @@ export async function addDocRef(reservationId: number, input: AddRefInput, actor
 export async function invalidateDocRef(refId: number, reason: string, actor: string, db: Db = real()): Promise<{ result: string; reservation_id: number }> {
     return call(db, "hostal_emp_invalidate_doc_ref", { p_ref_id: refId, p_reason: reason, p_actor: actor });
 }
-export async function adjustTerms(reservationId: number, v: { tracking: boolean; ceco_required: boolean; groups: string[][]; reason: string }, actor: string, db: Db = real()) {
-    return call<{ result: string }>(db, "hostal_emp_adjust_reservation_terms", { p_reservation_id: reservationId, p_tracking: v.tracking, p_ceco_required: v.ceco_required, p_groups: v.groups, p_reason: v.reason, p_actor: actor });
+export async function adjustTerms(reservationId: number, v: { tracking: boolean; ceco_required: boolean; ceco_mode?: "reserva" | "pasajero"; groups: string[][]; reason: string }, actor: string, db: Db = real()) {
+    return call<{ result: string }>(db, "hostal_emp_adjust_reservation_terms", { p_reservation_id: reservationId, p_tracking: v.tracking, p_ceco_required: v.ceco_required, p_groups: v.groups, p_reason: v.reason, p_actor: actor, ...(v.ceco_mode ? { p_ceco_mode: v.ceco_mode } : {}) });
 }
 export async function incorporateHistorical(reservationId: number, actor: string, db: Db = real()) {
     return call<{ result: string }>(db, "hostal_emp_incorporate_historical", { p_reservation_id: reservationId, p_actor: actor });
@@ -148,11 +195,11 @@ export async function checkoutReview(reservationId: number, review: { acknowledg
 
 // ---- Empresa ----
 export type CompanyTerms = {
-    internal_quote: boolean; send_quote_to_client: boolean; direct_booking: boolean; pending_roster_allowed: boolean; ceco_required: boolean; doc_tracking: boolean;
+    internal_quote: boolean; send_quote_to_client: boolean; direct_booking: boolean; pending_roster_allowed: boolean; ceco_required: boolean; ceco_mode: "reserva" | "pasajero"; doc_tracking: boolean;
     notes: string | null; groups: string[][]; version: number | null; updated_at: string | null; configured: boolean;
 };
 export const DEFAULT_COMPANY_TERMS: CompanyTerms = {
-    internal_quote: false, send_quote_to_client: false, direct_booking: false, pending_roster_allowed: false, ceco_required: false, doc_tracking: false,
+    internal_quote: false, send_quote_to_client: false, direct_booking: false, pending_roster_allowed: false, ceco_required: false, ceco_mode: "reserva", doc_tracking: false,
     notes: null, groups: [], version: null, updated_at: null, configured: false,
 };
 export async function getCompanyTerms(companyId: number, db: Db = real()): Promise<CompanyTerms> {
@@ -167,11 +214,11 @@ export async function getCompanyTerms(companyId: number, db: Db = real()): Promi
     for (const r of (g.data ?? []) as { group_no: number; doc_kind: string }[]) (groups[r.group_no - 1] ??= []).push(r.doc_kind);
     return {
         internal_quote: !!t.data.internal_quote, send_quote_to_client: !!t.data.send_quote_to_client, direct_booking: !!t.data.direct_booking,
-        pending_roster_allowed: !!t.data.pending_roster_allowed, ceco_required: !!t.data.ceco_required, doc_tracking: !!t.data.doc_tracking,
+        pending_roster_allowed: !!t.data.pending_roster_allowed, ceco_required: !!t.data.ceco_required, ceco_mode: t.data.ceco_mode === "pasajero" ? "pasajero" : "reserva", doc_tracking: !!t.data.doc_tracking,
         notes: t.data.notes ?? null, groups: groups.filter(Boolean), version: t.data.version ?? null, updated_at: t.data.updated_at ?? null, configured: true,
     };
 }
-export async function setCompanyTerms(companyId: number, v: Omit<CompanyTerms, "version" | "updated_at" | "configured">, actor: string, db: Db = real()) {
+export async function setCompanyTerms(companyId: number, v: Omit<CompanyTerms, "version" | "updated_at" | "configured" | "ceco_mode"> & { ceco_mode?: "reserva" | "pasajero" }, actor: string, db: Db = real()) {
     const { groups, ...terms } = v;
     return call<{ version: number; groups: string[][] }>(db, "hostal_emp_set_company_terms", { p_company_id: companyId, p_terms: terms, p_groups: groups, p_actor: actor });
 }

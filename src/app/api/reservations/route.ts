@@ -131,6 +131,7 @@ export async function PUT(req: Request) {
         // LB-EMP-02A: el formulario también puede poner «checked_out»: misma comprobación documental, validada en el servidor.
         const gate = await guardCheckout({
             reservationId: parsed.id, prevStatus: prev?.status, nextStatus: parsed.status,
+            prevCompanyId: prev?.company_id, nextCompanyId: parsed.company_id,
             review: body.doc_review, actor: () => actorRef(auth.user),
         });
         if ("body" in gate) return NextResponse.json(gate.body, { status: gate.status });

@@ -21,9 +21,13 @@ export const docRefInvalidateSchema = z.object({
 
 export const groupsSchema = z.array(z.array(z.enum(REQUIRABLE_KINDS)).min(1).max(5)).max(5);
 
+/** CECO común de la reserva (basta uno vigente) o exigido individualmente por pasajero identificado. */
+export const cecoModeSchema = z.enum(["reserva", "pasajero"]);
+
 export const adjustTermsSchema = z.object({
     tracking: z.boolean(),
     ceco_required: z.boolean(),
+    ceco_mode: cecoModeSchema.optional(),
     groups: groupsSchema,
     reason: z.string().trim().min(10, "Indique el motivo (mínimo 10 caracteres)").max(300),
 }).strict();
@@ -34,6 +38,7 @@ export const companyTermsSchema = z.object({
     direct_booking: z.boolean(),
     pending_roster_allowed: z.boolean(),
     ceco_required: z.boolean(),
+    ceco_mode: cecoModeSchema.default("reserva"),
     doc_tracking: z.boolean(),
     notes: text(500).nullish(),
     groups: groupsSchema,
@@ -49,3 +54,12 @@ export const docReviewSchema = z.object({
     justification: text(300),
 }).strict();
 export type DocReview = z.infer<typeof docReviewSchema>;
+
+/** Resolución explícita del cambio de empresa de una reserva con documentos. «sin_seguimiento» es una excepción: solo el superadministrador. */
+export const companyChangeSchema = z.object({
+    action: z.enum(["nuevas_condiciones", "sin_seguimiento"]),
+    reason: z.string().trim().min(10, "Indique el motivo (mínimo 10 caracteres)").max(300),
+}).strict();
+
+/** Incorporación supervisada de estadías vigentes: se confirma la cantidad que el usuario vio (si el alcance cambió, se rechaza). */
+export const incorporateCurrentSchema = z.object({ expected: z.number().int().min(0).max(5000) }).strict();

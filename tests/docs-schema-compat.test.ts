@@ -32,9 +32,9 @@ test("E01 solo agrega: no altera columnas ni políticas de tablas existentes", (
     assert.doesNotMatch(SQL, /create\s+(or\s+replace\s+)?policy|drop\s+policy|alter\s+policy/i, "sin políticas (RLS sin políticas: solo el servidor)");
     assert.doesNotMatch(SQL, /drop\s+table|truncate\s+table|delete\s+from\s+public\.hostal_(reservations|companies|guests|rooms)/i, "nada destructivo");
     assert.doesNotMatch(SQL, /grant\s+[^;]*\bto\b[^;]*\b(anon|authenticated|public)\b/i, "ningún privilegio para clientes");
-    // los únicos triggers sobre hostal_reservations son los de copia de condiciones
+    // los únicos triggers sobre hostal_reservations son los de copia de condiciones y el de archivo previo a la eliminación (no bloquea nada)
     const trg = [...SQL.matchAll(/create trigger (\w+)\s+(?:before|after)\s+[^;]*?on public\.hostal_reservations/gi)].map((m) => m[1]);
-    assert.deepEqual(trg.sort(), ["hostal_emp_snapshot_ins", "hostal_emp_snapshot_upd"]);
+    assert.deepEqual(trg.sort(), ["hostal_emp_archive_del", "hostal_emp_snapshot_ins", "hostal_emp_snapshot_upd"]);
     assert.match(SQL, /after insert on public\.hostal_reservations/i);
 });
 
@@ -49,7 +49,7 @@ test("toda tabla nueva nace con RLS activo y revoke a anon/authenticated/public"
 
 test("toda función nueva se revoca a PUBLIC/anon/authenticated; las RPC se conceden solo a service_role y son SECURITY DEFINER con search_path fijo", () => {
     const fns = [...SQL.matchAll(/create or replace function public\.(\w+)\(/gi)].map((m) => m[1]);
-    assert.equal(fns.length, 20);
+    assert.equal(fns.length, 24);
     const revoked = (SQL.match(/revoke all on function[\s\S]*?from public, anon, authenticated;/gi) ?? []).join("\n");
     for (const f of fns) assert.match(revoked, new RegExp(`public\\.${f}\\(`), `${f}: sin revoke`);
     const grants = (SQL.match(/grant execute on function[\s\S]*?to service_role;/gi) ?? []).join("\n");
@@ -77,7 +77,9 @@ test("el código no fija nombres de empresas ni usa tareas programadas; la confi
     for (const f of files) {
         const s = readFileSync(f, "utf8");
         assert.doesNotMatch(s, /aquachile|multiexport|\bAQUA\b/i, `${f}: nombre de empresa fijado en el código`);
-        assert.doesNotMatch(s, /setInterval|node-cron|cron\(|vercel\.json/i, `${f}: tareas programadas`);
+        assert.doesNotMatch(s, /node-cron|cron\(|vercel\.json/i, `${f}: tareas programadas`);
+        // la única actualización periódica es la sencilla del navegador mientras la página está abierta (nada en el servidor)
+        if (!/DocControlLive\.tsx$/.test(f)) assert.doesNotMatch(s, /setInterval/i, `${f}: temporizador fuera del componente de actualización`);
     }
     assert.ok(!existsSync(join(root, "vercel.json")), "sin vercel.json (sin cron)");
     assert.doesNotMatch(SQL, /pg_cron|cron\.schedule/i);

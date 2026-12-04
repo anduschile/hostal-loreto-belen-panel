@@ -16,10 +16,23 @@ export type ControlRow = {
     guest_name: string | null;
     commercial_missing: string[][];
     ceco_missing: boolean;
+    /** La reserva cambió de empresa y hay documentos de por medio: pendiente de resolver explícitamente. */
+    company_review: boolean;
+    /** Situación de facturación (invoice_status distinto de «invoiced»). Seguimiento administrativo SEPARADO: no es incumplimiento tributario. */
     tax_pending: boolean;
+    invoice_status: string | null;
+    ceco_mode: "reserva" | "pasajero";
+    ceco_missing_guests: number[];
+    ceco_unidentified: number;
     terms_origin: string | null;
     adjusted: boolean;
 };
+
+/** ¿Falta algo de la documentación (comercial, CECO) o hay un cambio de empresa por revisar? Excluye la facturación, que va aparte. */
+export const hasDocIssue = (r: Pick<ControlRow, "commercial_missing" | "ceco_missing" | "company_review">): boolean =>
+    (r.commercial_missing?.length ?? 0) > 0 || !!r.ceco_missing || !!r.company_review;
+/** Estadía finalizada con facturación pendiente (seguimiento administrativo independiente). */
+export const isBillingPending = (r: Pick<ControlRow, "status" | "tax_pending">): boolean => r.status === "checked_out" && !!r.tax_pending;
 
 /** Check-out registrado sin que pudiera comprobarse la documentación (fallo técnico): NO equivale a «completo». */
 export type PendingVerification = {
@@ -83,25 +96,36 @@ export function classify(row: ControlRow, now: Date, checkoutHHMM: string, tz: s
 
 export type Summary = {
     today: string;
-    counts: { urgentes: number; proximas: number; retiradas: number; verificacion: number; total: number } & Record<Bucket, number>;
+    /** `total` = reservas DISTINTAS afectadas (una reserva con varias clases de pendiente cuenta una sola vez).
+     *  Las clases (comercial, ceco, revision_empresa, facturacion, verificacion) se solapan entre sí: no se suman. */
+    counts: { urgentes: number; proximas: number; retiradas: number; verificacion: number; total: number;
+              comercial: number; ceco: number; revision_empresa: number; facturacion: number } & Record<Bucket, number>;
     urgentes: Classified[]; // hoy + atrasadas
     proximas: Classified[]; // ≤24 h y ≤48 h
     retiradas: Classified[]; // ya retirados sin regularizar
     verificaciones: PendingVerification[]; // check-out sin comprobación documental (fallo técnico), hasta verificarse
+    facturacion: ControlRow[]; // estadías finalizadas con facturación pendiente (independiente de la documentación)
 };
 
 const ORDER = (a: Classified, b: Classified) => a.exit_at.localeCompare(b.exit_at) || a.reservation_id - b.reservation_id;
 
 export function summarize(rows: ControlRow[], now: Date, checkoutHHMM: string, tz: string = HOSTAL_TZ, pending: PendingVerification[] = []): Summary {
-    const list = rows.map((r) => classify(r, now, checkoutHHMM, tz)).filter((x): x is Classified => x !== null);
+    const docRows = rows.filter(hasDocIssue);
+    const list = docRows.map((r) => classify(r, now, checkoutHHMM, tz)).filter((x): x is Classified => x !== null);
+    const billing = rows.filter(isBillingPending).sort((a, b) => a.check_out.localeCompare(b.check_out) || a.reservation_id - b.reservation_id);
+    // reservas distintas afectadas por CUALQUIER clase (documentos, facturación o verificación técnica)
+    const distinct = new Set<number>([...list.map((x) => x.reservation_id), ...billing.map((x) => x.reservation_id), ...pending.map((x) => x.reservation_id)]);
     const by = (b: Bucket) => list.filter((x) => x.bucket === b).sort(ORDER);
     const counts = { retirado: by("retirado").length, atrasada: by("atrasada").length, hoy: by("hoy").length, prioritario: by("prioritario").length, preventivo: by("preventivo").length };
     return {
         today: localDay(now, tz),
-        counts: { ...counts, urgentes: counts.atrasada + counts.hoy, proximas: counts.prioritario + counts.preventivo, retiradas: counts.retirado, verificacion: pending.length, total: list.length + pending.length },
+        counts: { ...counts, urgentes: counts.atrasada + counts.hoy, proximas: counts.prioritario + counts.preventivo, retiradas: counts.retirado, verificacion: pending.length, total: distinct.size,
+                   comercial: list.filter((x) => x.commercial_missing.length > 0).length, ceco: list.filter((x) => x.ceco_missing).length,
+                   revision_empresa: list.filter((x) => x.company_review).length, facturacion: billing.length },
         urgentes: [...by("atrasada"), ...by("hoy")],
         proximas: [...by("prioritario"), ...by("preventivo")],
         retiradas: by("retirado"),
+        facturacion: billing,
         verificaciones: [...pending].sort((a, b) => a.pending_since.localeCompare(b.pending_since) || a.reservation_id - b.reservation_id),
     };
 }

@@ -1,7 +1,7 @@
 // LB-EMP-02A — Comprobación documental del check-out EN EL SERVIDOR (guardCheckout). Base simulada; datos ficticios.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { guardCheckout, isNewCheckout } from "../src/lib/docs/checkoutGuard";
+import { guardCheckout, isNewCheckout, type DocPendingBody } from "../src/lib/docs/checkoutGuard";
 import type { Db } from "../src/lib/docs/repository";
 
 const MISSING = { tracked: true, commercial_missing: [["oc", "hes"]], ceco_missing: true, tax_pending: true };
@@ -51,10 +51,10 @@ test("faltan documentos y no hay revisión: 409 con lo que falta, lo registrado 
     if (!("body" in r)) return;
     assert.equal(r.status, 409);
     assert.equal(r.body.error, "documentacion_pendiente");
-    assert.deepEqual(r.body.missing.commercial_missing, [["oc", "hes"]]);
-    assert.equal(r.body.missing.ceco_missing, true);
-    assert.equal(r.body.missing.tax_pending, true);
-    assert.deepEqual(r.body.registered.map((d) => d.id), [1], "los invalidados no se muestran como registrados");
+    assert.deepEqual((r.body as DocPendingBody).missing.commercial_missing, [["oc", "hes"]]);
+    assert.equal((r.body as DocPendingBody).missing.ceco_missing, true);
+    assert.equal((r.body as DocPendingBody).missing.tax_pending, true);
+    assert.deepEqual((r.body as DocPendingBody).registered.map((d) => d.id), [1], "los invalidados no se muestran como registrados");
     // se pidió a la base sin revisión
     assert.deepEqual({ ack: f.calls[0].args.p_acknowledged, just: f.calls[0].args.p_justification }, { ack: false, just: "" });
 });

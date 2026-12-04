@@ -3,12 +3,26 @@ import type { Summary } from "@/lib/docs/exitControl";
 import DocControlList from "@/components/docs/DocControlList";
 
 // LB-EMP-02A — Presentación del bloque del dashboard (pura: recibe el resumen ya calculado; null = no se pudo calcular).
-export default function DocExitControlView({ summary }: { summary: Summary | null }) {
+import { HOSTAL_TZ } from "@/lib/docs/config";
+
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", timeZone: HOSTAL_TZ });
+/** Estado de la última comprobación. Un fallo de actualización conserva lo último comprobado y lo dice: nunca se muestran ceros por un fallo. */
+export function CheckedAt({ checkedAt, refreshFailed }: { checkedAt?: string | null; refreshFailed?: boolean }) {
+    return (
+        <p className="mt-2 text-xs text-slate-500" data-testid="checked-at" aria-live="polite">
+            {checkedAt ? <>Última comprobación satisfactoria: {hhmm(checkedAt)} (hora de Magallanes).</> : "Aún sin una comprobación satisfactoria."}
+            {refreshFailed && <span className="ml-1 font-medium text-red-700" role="alert">No se pudo actualizar; se muestran los datos de la última comprobación.</span>}
+        </p>
+    );
+}
+
+export default function DocExitControlView({ summary, checkedAt, refreshFailed }: { summary: Summary | null; checkedAt?: string | null; refreshFailed?: boolean }) {
     if (!summary) {
         return (
             <section aria-label="Control documental de salidas" className="mb-6 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900">
                 <h2 className="font-semibold">Control documental de salidas</h2>
                 <p>No se pudo calcular el control documental. Reintente; si persiste, avise a soporte. Esto no afecta al resto del dashboard.</p>
+                <CheckedAt checkedAt={checkedAt} refreshFailed={false} />
             </section>
         );
     }
@@ -22,6 +36,9 @@ export default function DocExitControlView({ summary }: { summary: Summary | nul
                     <span className="rounded-full bg-red-100 text-red-800 px-2 py-1" data-testid="count-urgentes">Hoy / atrasadas: {counts.urgentes}</span>
                     <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-1" data-testid="count-proximas">Próximas 48 h: {counts.proximas}</span>
                     <span className="rounded-full bg-slate-200 text-slate-800 px-2 py-1" data-testid="count-retiradas">Retiradas sin regularizar: {counts.retiradas}</span>
+                    {counts.facturacion > 0 && <span className="rounded-full bg-sky-100 text-sky-900 px-2 py-1" data-testid="count-facturacion">Facturación pendiente: {counts.facturacion}</span>}
+                    {counts.revision_empresa > 0 && <span className="rounded-full bg-indigo-100 text-indigo-900 px-2 py-1" data-testid="count-revision-empresa">Cambio de empresa por revisar: {counts.revision_empresa}</span>}
+                    <span className="rounded-full bg-white border border-slate-300 text-slate-800 px-2 py-1 font-medium" data-testid="count-total" title="Reservas distintas afectadas: una reserva con varias clases de pendiente se cuenta una sola vez">Reservas afectadas: {counts.total}</span>
                     {counts.verificacion > 0 && <span className="rounded-full bg-purple-100 text-purple-900 px-2 py-1" data-testid="count-verificacion">Verificación pendiente: {counts.verificacion}</span>}
                     <Link href="/panel/documentos" className="underline text-slate-700">Ver todo</Link>
                 </div>
@@ -29,6 +46,7 @@ export default function DocExitControlView({ summary }: { summary: Summary | nul
             {clear
                 ? <p className="text-sm text-emerald-900">Sin documentación de empresa pendiente en las salidas controladas.</p>
                 : <DocControlList summary={summary} limit={8} />}
+            <CheckedAt checkedAt={checkedAt} refreshFailed={refreshFailed} />
         </section>
     );
 }

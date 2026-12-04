@@ -8,6 +8,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const dir = join(root, "tests/db");
@@ -110,7 +112,16 @@ run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD B (tras reaplicar E01)
 integration("COMPATIBILIDAD C: código real con la bandera encendida contra E01 (aislado)");
 
 // Rollback y reaplicación: E01 se puede retirar sin dejar rastros que rompan el código publicado
-run(join(emp, "E01_rollback.sql"), "rollback de E01 (solo base aislada)");
+{
+    // El rollback se NIEGA con datos presentes y deja todo intacto (transaccional); solo corre con la confirmación explícita.
+    const r = spawnSync(psql, ["-X", "-q", "-v", "ON_ERROR_STOP=1", conn(dbName), "-f", join(emp, "E01_rollback.sql")], { cwd: root, encoding: "utf8" });
+    check(r.status !== 0 && /ROLLBACK_BLOQUEADO/.test(r.stderr), "el rollback se niega a ejecutarse cuando hay datos (sin confirmación explícita)");
+    check(q(`select count(*) from pg_proc where proname like 'hostal_emp_%'`) !== "0" && q(`select to_regclass('public.hostal_doc_refs') is not null`) === "t", "tras la negativa no se perdió nada (transaccional)");
+    const tmp = join(tmpdir(), "lb_rollback_confirmado.sql");
+    const rb = join(emp, "E01_rollback.sql").split(String.fromCharCode(92)).join("/");
+    writeFileSync(tmp, "set lb.emp_rollback_confirmar = 'ELIMINAR DATOS';" + String.fromCharCode(10) + "\\i '" + rb + "'" + String.fromCharCode(10));
+    run(tmp, "rollback de E01 con confirmación explícita (solo base aislada)");
+}
 run(join(dir, "06_compat_flags_off.sql"), "COMPATIBILIDAD A (tras el rollback): el código publicado sigue funcionando");
 run(join(emp, "E01_empresas_control_documental.sql"), "E01 vuelve a aplicarse tras el rollback");
 console.log(`\nResultado: ${passed} comprobaciones correctas, ${failed} fallidas`);

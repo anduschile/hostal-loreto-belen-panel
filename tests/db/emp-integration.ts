@@ -3,9 +3,9 @@
 // La base se adapta a la interfaz `Db` con psql como service_role; los datos son ficticios.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { guardCheckout } from "../../src/lib/docs/checkoutGuard";
+import { guardCheckout, type DocPendingBody } from "../../src/lib/docs/checkoutGuard";
 import { docControlEnabled, checkoutTime, HOSTAL_TZ } from "../../src/lib/docs/config";
-import { addDocRef, adjustTerms, getReservationTerms, incorporateHistorical, invalidateDocRef, listRefs, loadControl, setCompanyTerms, verifyPending, type Db } from "../../src/lib/docs/repository";
+import { addDocRef, adjustTerms, DocError, getMissing, getReservationTerms, incorporateCurrent, incorporateHistorical, incorporationScope, invalidateDocRef, listRefs, loadControl, resolveCompanyChange, setCompanyTerms, verifyPending, type Db } from "../../src/lib/docs/repository";
 import { addDays, horizonDay, localDay, summarize, zonedInstant } from "../../src/lib/docs/exitControl";
 
 const url = process.env.LB_TEST_DB_URL!;
@@ -20,7 +20,7 @@ function run(sql: string): { out: string; err: string; ok: boolean } {
 const admin = (sql: string) => { const r = run(sql); assert.ok(r.ok, r.err); return r.out; };
 const lit = (v: unknown): string => v === null || v === undefined ? "NULL" : typeof v === "number" || typeof v === "boolean" ? String(v)
     : typeof v === "string" ? `'${v.replace(/'/g, "''")}'` : `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
-const TABLE_FNS = new Set(["hostal_emp_doc_control", "hostal_emp_pending_verifications"]);
+const TABLE_FNS = new Set(["hostal_emp_doc_control", "hostal_emp_pending_verifications", "hostal_emp_incorporation_scope"]);
 
 /** Db real sobre psql, como service_role. `failOn`: RPC que deben fallar (para simular un fallo técnico). */
 function pgDb(failOn: string[] = []): Db {
@@ -109,7 +109,7 @@ async function main() {
     const base = { prevStatus: "checked_in", nextStatus: "checked_out", actor: ACTOR, db, enabled: true };
     const g1 = await guardCheckout({ ...base, reservationId: r1, review: undefined });
     assert.ok("body" in g1 && g1.status === 409);
-    if ("body" in g1) { assert.deepEqual(g1.body.missing.commercial_missing.map((g) => [...g].sort()), [["hes", "oc"]]); assert.equal(g1.body.missing.tax_pending, true); }
+    if ("body" in g1) { const b = g1.body as DocPendingBody; assert.deepEqual(b.missing.commercial_missing.map((g) => [...g].sort()), [["hes", "oc"]]); assert.equal(b.missing.tax_pending, true); }
     const g2 = await guardCheckout({ ...base, reservationId: r1, review: { acknowledged: true, justification: "La empresa enviará la OC mañana" } });
     assert.deepEqual(g2, { proceed: true, reviewed: true });
     assert.equal(admin(`select count(*) from public.hostal_emp_events where reservation_id = ${r1} and event = 'checkout_review' and actor_ref = '${ACTOR}'`), "1");
@@ -145,7 +145,8 @@ async function main() {
     s = await load();
     assert.equal(D(s.counts).v, 1);
     assert.ok(s.verificaciones.some((x) => x.reservation_id === r2));
-    assert.equal(s.counts.total, s.counts.urgentes + s.counts.proximas + s.counts.retiradas + s.counts.verificacion, "la verificación pendiente suma al total: no se muestra «0 pendientes»");
+    const distinct = (x: typeof s) => new Set([...x.urgentes, ...x.proximas, ...x.retiradas, ...x.facturacion, ...x.verificaciones].map((r) => r.reservation_id)).size;
+    assert.equal(s.counts.total, distinct(s), "el total cuenta reservas DISTINTAS (una reserva con varias clases de pendiente cuenta una vez): la verificación pendiente suma, no se muestra «0 pendientes»");
     const again = await load();   // «recarga»
     assert.ok(again.verificaciones.some((x) => x.reservation_id === r2), "una recarga no elimina la verificación pendiente");
     ok("fallo técnico: el check-out continúa, queda «verificación pendiente» persistida y sobrevive a la recarga");
@@ -198,6 +199,59 @@ async function main() {
     assert.deepEqual({ g: adj?.required_groups, why: adj?.adjust_reason }, { g: [["oc"]], why: "Acuerdo comercial puntual con la empresa" });
     assert.ok(adj?.adjusted_at);
     ok("ajuste excepcional de requisitos: queda con fecha, motivo y usuario");
+
+    // 12. Cambio de empresa con documentos: aislamiento (la OC de una empresa no satisface a la otra) y resolución explícita
+    const c3 = company("Integ Empresa Tres");
+    await setCompanyTerms(c3, { internal_quote: false, send_quote_to_client: false, direct_booking: false, pending_roster_allowed: false, ceco_required: false, doc_tracking: true, notes: null, groups: [["oc"]] }, "Superadmin Ficticio", db);
+    const r7 = reservation("I-7", c2, "confirmed", 0, 1, "IA8");
+    await addDocRef(r7, { kind: "oc", reference: "OC-EMPRESA-DOS" }, ACTOR, db);
+    admin(`update public.hostal_reservations set company_id = ${c3} where id = ${r7}`);
+    const m7 = await getMissing(r7, db);
+    assert.equal(m7.company_review, true, "revisión de cambio de empresa pendiente");
+    assert.ok(m7.commercial_missing.length > 0, "la OC de la empresa anterior no satisface a la actual");
+    await assert.rejects(() => addDocRef(r7, { kind: "oc", reference: "OC-NUEVA" }, ACTOR, db), (e: unknown) => e instanceof DocError && e.code === "REVISION_EMPRESA_PENDIENTE" && e.status === 409);
+    assert.equal((await listRefs(r7, db)).filter((d) => d.status === "vigente").length, 1, "el documento histórico se conserva");
+    const g7 = await guardCheckout({ ...base, reservationId: r7, review: undefined });
+    assert.ok("body" in g7 && g7.status === 409 && (g7.body as any).missing?.company_review === true, "el check-out exige revisión explícita mientras la revisión de empresa siga pendiente");
+    s = await load();
+    assert.ok([...s.urgentes, ...s.proximas, ...s.retiradas].every((x) => x.reservation_id !== r7) || s.counts.revision_empresa >= 1, "el tablero la cuenta como revisión de empresa");
+    const inRows = (await loadControl(horizonDay(clock()), db)).rows.find((x) => x.reservation_id === r7);
+    assert.equal(inRows?.company_review, true);
+    assert.deepEqual((await resolveCompanyChange(r7, "nuevas_condiciones", "Cambio de empresa confirmado por recepción", ACTOR, db)).result, "resuelto");
+    assert.equal((await getMissing(r7, db)).company_review, false);
+    assert.equal((await addDocRef(r7, { kind: "oc", reference: "OC-EMPRESA-TRES" }, ACTOR, db)).result, "creada");
+    assert.equal(((await getMissing(r7, db)).commercial_missing).length, 0, "con la OC de la empresa actual queda cubierta");
+    ok("cambio de empresa: aislamiento documental, revisión pendiente en el tablero y en el check-out, resolución explícita con historial");
+
+    // 13. Incorporación supervisada de una estadía vigente creada ANTES de E01/configuración
+    const c4 = company("Integ Empresa Cuatro");
+    const pre = reservation("I-PRE", c4, "checked_in", -1, 0, "IA9");   // alojada hoy, creada antes de configurar la empresa
+    const hist = reservation("I-HIST", c4, "checked_out", -10, -8, "IA10");
+    await setCompanyTerms(c4, { internal_quote: false, send_quote_to_client: false, direct_booking: false, pending_roster_allowed: false, ceco_required: false, doc_tracking: true, notes: null, groups: [["oc"]] }, "Superadmin Ficticio", db);
+    s = await load();
+    assert.ok(![...s.urgentes, ...s.proximas, ...s.retiradas, ...s.facturacion].some((x) => x.reservation_id === pre || x.reservation_id === hist), "antes de incorporar no hay alertas masivas");
+    const sc = await incorporationScope(c4, db);
+    assert.deepEqual(sc.map((x) => x.reservation_id), [pre], "el alcance previo muestra solo la estadía vigente; la historia finalizada queda fuera");
+    await assert.rejects(() => incorporateCurrent(c4, 3, ACTOR, db), (e: unknown) => e instanceof DocError && e.code === "ALCANCE_CAMBIO");
+    assert.equal((await incorporateCurrent(c4, 1, ACTOR, db)).count, 1);
+    assert.equal(await getReservationTerms(hist, db), null);
+    assert.equal((await getReservationTerms(pre, db))?.origin, "incorporacion_vigente");
+    assert.equal((await listRefs(pre, db)).length, 0, "no se marcó ningún documento como recibido");
+    s = await load();
+    assert.ok(s.urgentes.some((x) => x.reservation_id === pre), "la estadía vigente anterior a E01 aparece en el dashboard tras incorporarse");
+    ok("incorporación supervisada: la estadía vigente creada antes de E01 aparece en el dashboard; la historia finalizada no");
+
+    // 14. Facturación: seguimiento independiente (no modifica invoice_status; sale cuando el módulo financiero la marca facturada)
+    const bill = reservation("I-BILL", c4, "checked_out", -4, -2, "IA11");
+    await addDocRef(bill, { kind: "oc", reference: "OC-BILL-1" }, ACTOR, db);
+    await addDocRef(bill, { kind: "factura", reference: "F-1234" }, ACTOR, db);
+    assert.equal(admin(`select invoice_status from public.hostal_reservations where id = ${bill}`), "pending", "registrar la factura no cambia invoice_status");
+    s = await load();
+    assert.ok(s.facturacion.some((x) => x.reservation_id === bill) && !s.retiradas.some((x) => x.reservation_id === bill), "documentos completos y facturación pendiente: solo en facturación");
+    admin(`update public.hostal_reservations set invoice_status = 'invoiced' where id = ${bill}`);
+    s = await load();
+    assert.ok(!s.facturacion.some((x) => x.reservation_id === bill));
+    ok("facturación pendiente: seguimiento independiente; sale solo cuando el módulo financiero la marca facturada");
 
     // 11. Bandera apagada: la guarda no toca la base
     const off = await guardCheckout({ ...base, reservationId: r5, review: undefined, db: pgDb(["hostal_emp_checkout_review", "hostal_emp_mark_verification_pending"]), enabled: false });

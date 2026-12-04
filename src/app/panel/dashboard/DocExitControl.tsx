@@ -1,18 +1,16 @@
-import { checkoutTime, docControlEnabled } from "@/lib/docs/config";
-import { horizonDay, summarize } from "@/lib/docs/exitControl";
-import { loadControl } from "@/lib/docs/repository";
-import DocExitControlView from "@/components/docs/DocExitControlView";
+import { docControlEnabled } from "@/lib/docs/config";
+import { loadSummary } from "@/lib/docs/dashboard";
+import DocControlLive from "@/components/docs/DocControlLive";
 
 // LB-EMP-02A — Control documental de salidas. Bloque PERMANENTE del dashboard (también cuando no hay pendientes).
-// Se calcula en cada visita con la zona horaria y la hora de salida del hostal: no hay tareas programadas ni estados guardados.
-// A diferencia de otros avisos, si falla NO se oculta: un control que desaparece en silencio es peor que uno que avisa que falló.
+// Se calcula en cada visita con la zona horaria y la hora de salida del hostal (no hay tareas programadas ni estados guardados) y se
+// actualiza solo cada 60 s mientras la página permanece abierta. Si falla NO se oculta ni se muestra en cero: avisa que falló.
 export default async function DocExitControl() {
     if (!docControlEnabled()) return null;
     const now = new Date();
     try {
-        const { rows, pending } = await loadControl(horizonDay(now));
-        return <DocExitControlView summary={summarize(rows, now, checkoutTime(), undefined, pending)} />;
+        return <DocControlLive variant="dashboard" initial={await loadSummary(now)} checkedAt={now.toISOString()} />;
     } catch {
-        return <DocExitControlView summary={null} />;
+        return <DocControlLive variant="dashboard" initial={null} checkedAt={null} />;
     }
 }

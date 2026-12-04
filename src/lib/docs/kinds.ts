@@ -61,9 +61,15 @@ export function describeGroups(groups: string[][] | null | undefined): string {
     return g.map((alts) => [...alts].sort((a, b) => rank(a) - rank(b)).map(name).join(" o ")).join(" y ");
 }
 
-/** Texto de lo que falta: «OC o HES · CECO». */
-export function describeMissing(commercial: string[][] | null | undefined, cecoMissing: boolean): string {
-    const parts = (commercial ?? []).map((g) => describeGroups([g]));
-    if (cecoMissing) parts.push("CECO");
+/** Texto de lo que falta: «OC o HES · CECO». En CECO por pasajero indica cuántos faltan; un cambio de empresa sin resolver se nombra aparte. */
+export function describeMissing(commercial: string[][] | null | undefined, cecoMissing: boolean, extra?: { companyReview?: boolean; cecoGuests?: number; cecoUnidentified?: number }): string {
+    const parts: string[] = [];
+    if (extra?.companyReview) parts.push("Cambio de empresa: revisión pendiente");
+    parts.push(...(commercial ?? []).map((g) => describeGroups([g])));
+    if (cecoMissing) {
+        const g = extra?.cecoGuests ?? 0, u = extra?.cecoUnidentified ?? 0;
+        const det = [g > 0 ? `${g} pasajero${g === 1 ? "" : "s"}` : "", u > 0 ? `${u} sin identificar` : ""].filter(Boolean).join(", ");
+        parts.push(det ? `CECO (${det})` : "CECO");
+    }
     return parts.join(" · ") || "—";
 }

@@ -159,7 +159,7 @@ select lb_assert((select detail->>'justification' from public.hostal_emp_events 
 update public.hostal_reservations set status = 'checked_out', check_in = current_date - 3, check_out = current_date - 1 where id = lb_get('rB');
 select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date) where code = 'E-B' and status = 'checked_out') = 1, 'la reserva retirada (checked_out) conserva su alerta hasta regularizarse');
 select public.hostal_emp_add_doc_ref(lb_get('rB'), 'oc', 'OC-TARDIA', null, null, null, null, 'tester');
-select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date) where code = 'E-B') = 0, 'registrar la OC después del check-out regulariza el pendiente');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date) where code = 'E-B' and (jsonb_array_length(commercial_missing) > 0 or ceco_missing or company_review)) = 0, 'registrar la OC después del check-out regulariza el pendiente documental (la facturación sigue su propio seguimiento)');
 
 -- Ajuste justificado de requisitos (por operación)
 select lb_assert(public.lb_err(format($$select public.hostal_emp_adjust_reservation_terms(%s,true,false,'[]','corto','x')$$, lb_get('rD'))) like '22023:MOTIVO_INVALIDO%', 'ajustar requisitos exige motivo (≥10 caracteres)');
@@ -212,16 +212,16 @@ select lb_assert(has_table_privilege('service_role', t, 'SELECT') and not has_ta
   from unnest(array['public.hostal_company_terms','public.hostal_company_doc_groups','public.hostal_company_terms_log','public.hostal_reservation_doc_terms','public.hostal_doc_refs','public.hostal_emp_events']) t;
 select lb_assert((select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname in ('hostal_company_terms','hostal_company_doc_groups','hostal_company_terms_log','hostal_reservation_doc_terms','hostal_doc_refs','hostal_emp_events') and c.relrowsecurity) = 6, 'las 6 tablas nuevas tienen RLS activo');
 select lb_assert((select count(*) from pg_policies where tablename in ('hostal_company_terms','hostal_company_doc_groups','hostal_company_terms_log','hostal_reservation_doc_terms','hostal_doc_refs','hostal_emp_events')) = 0, 'sin políticas: la única vía es el servidor');
-select lb_assert((select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'hostal\_emp\_%') = 20, 'se revisan las 20 funciones de LB-EMP');
+select lb_assert((select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'hostal\_emp\_%') = 24, 'se revisan las 24 funciones de LB-EMP');
 select lb_assert((select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
    where n.nspname='public' and p.proname like 'hostal\_emp\_%'
      and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE')
           or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'))) = 0,
   'ninguna función LB-EMP es ejecutable por PUBLIC, anon ni authenticated');
 select lb_assert((select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-   where n.nspname='public' and p.proname in ('hostal_emp_set_company_terms','hostal_emp_add_doc_ref','hostal_emp_invalidate_doc_ref','hostal_emp_adjust_reservation_terms','hostal_emp_incorporate_historical','hostal_emp_checkout_review','hostal_emp_mark_verification_pending','hostal_emp_verify_pending','hostal_emp_pending_verifications','hostal_emp_doc_control','hostal_emp_missing')
-     and has_function_privilege('service_role', p.oid, 'EXECUTE')) = 11, 'las 11 RPC quedan ejecutables por service_role (y por nadie más: ver comprobación anterior)');
-select lb_assert((select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'hostal\_emp\_%' and has_function_privilege('service_role', p.oid, 'EXECUTE')) = 13, 'service_role ejecuta solo las 11 RPC y 2 funciones puras; las demás son internas');
+   where n.nspname='public' and p.proname in ('hostal_emp_set_company_terms','hostal_emp_add_doc_ref','hostal_emp_invalidate_doc_ref','hostal_emp_adjust_reservation_terms','hostal_emp_incorporate_historical','hostal_emp_checkout_review','hostal_emp_mark_verification_pending','hostal_emp_verify_pending','hostal_emp_pending_verifications','hostal_emp_doc_control','hostal_emp_missing','hostal_emp_resolve_company_change','hostal_emp_incorporation_scope','hostal_emp_incorporate_current')
+     and has_function_privilege('service_role', p.oid, 'EXECUTE')) = 14, 'las 14 RPC quedan ejecutables por service_role (y por nadie más: ver comprobación anterior)');
+select lb_assert((select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'hostal\_emp\_%' and has_function_privilege('service_role', p.oid, 'EXECUTE')) = 16, 'service_role ejecuta solo las 14 RPC y 2 funciones puras; las demás son internas');
 set role authenticated;
 select lb_assert(public.lb_err($$select * from public.hostal_doc_refs$$) like '42501:%', 'authenticated no lee referencias');
 select lb_assert(public.lb_err($$select public.hostal_emp_add_doc_ref(1,'oc','X',null,null,null,null,'x')$$) like '42501:%', 'authenticated no ejecuta las RPC');
@@ -273,7 +273,7 @@ select lb_assert(public.hostal_emp_mark_verification_pending(lb_get('rV2'), 'x',
 select lb_assert(public.lb_err(format($$select public.hostal_emp_mark_verification_pending(%s,'x','t')$$, 999999)) like 'P0002:RESERVA_NO_EXISTE%', 'reserva inexistente: rechazada');
 select lb_assert(public.hostal_emp_add_doc_ref(lb_get('rV1'), 'oc', 'OC-V1', current_date, null, null, null, 'tester')->>'result' = 'creada', 'se registra la OC de la reserva retirada');
 select lb_assert((select count(*) from public.hostal_emp_pending_verifications() where reservation_id = lb_get('rV1')) = 1, 'registrar un documento NO borra la verificación pendiente: solo una comprobación exitosa la resuelve');
-select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date) where reservation_id = lb_get('rV1')) = 0, 'con la OC registrada ya no falta nada (alerta documental normal resuelta), pero la verificación sigue pendiente');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date) where reservation_id = lb_get('rV1') and (jsonb_array_length(commercial_missing) > 0 or ceco_missing or company_review)) = 0, 'con la OC registrada ya no falta nada (alerta documental normal resuelta), pero la verificación sigue pendiente');
 select lb_assert(public.hostal_emp_verify_pending(lb_get('rV1'), 'tester')->>'result' = 'verificada', 'recuperación: la comprobación posterior se completa');
 select lb_assert((select count(*) from public.hostal_emp_pending_verifications() where reservation_id = lb_get('rV1')) = 0, 'recuperación: la verificación pendiente desaparece');
 select lb_assert(public.hostal_emp_verify_pending(lb_get('rV1'), 'tester')->>'result' = 'sin_pendiente', 'verificar sin pendiente no inventa eventos');
@@ -304,3 +304,172 @@ select lb_assert(public.lb_err($$select public.hostal_emp_verify_pending(1,'x')$
 set role anon;
 select lb_assert(public.lb_err($$select public.hostal_emp_pending_verifications()$$) like '42501:%', 'anon no lista verificaciones');
 reset role;
+
+-- =============================================================================================================================
+-- PROMPT 26 — hallazgos de la revisión independiente
+-- Habitaciones propias y ventanas de fechas disjuntas (no chocan con la guarda de inventario de LB-COT-02 si está presente).
+-- =============================================================================================================================
+set role service_role;
+insert into public.hostal_rooms (code, name, room_type, status, capacity_adults, capacity_children, sort_order)
+  select 'P26-' || g, 'Hab P26-' || g, 'doble', 'disponible', 2, 1, 950 from generate_series(1, 14) g;
+insert into public.hostal_companies (name) values ('Emp P ceco por pasajero'), ('Emp Q con OC dos'), ('Emp S configurada despues'), ('Emp T sin seguimiento');
+select public.hostal_emp_set_company_terms(pg_temp.cid('Emp P ceco por pasajero'), '{"doc_tracking":true,"ceco_required":true,"ceco_mode":"pasajero"}', '[["oc"]]', 'test');
+select public.hostal_emp_set_company_terms(pg_temp.cid('Emp Q con OC dos'), '{"doc_tracking":true}', '[["oc"]]', 'test');
+create or replace function pg_temp.gid(p text) returns bigint language sql as $$ select id from public.hostal_guests where document_number = p $$;
+create or replace function pg_temp.miss(p_key text) returns jsonb language sql as $$ select public.hostal_emp_missing(lb_get(p_key)) $$;
+create or replace function pg_temp.rev(p_key text) returns boolean language sql as $$ select (public.hostal_emp_missing(lb_get(p_key))->>'company_review')::boolean $$;
+
+-- ---- 1. Aislamiento por empresa -----------------------------------------------------------------------------------------------
+select lb_assert(public.lb_err($$select public.hostal_emp_set_company_terms(1, '{"doc_tracking":true,"ceco_mode":"otro"}', '[]', 'x')$$) like '22023:TERMINOS_INVALIDOS%', 'ceco_mode desconocido: rechazado');
+select lb_assert((select ceco_mode from public.hostal_company_terms where company_id = pg_temp.cid('Emp E con CECO')) = 'reserva', 'por omisión el CECO es por reserva (comportamiento anterior; no se introducen exigencias no confirmadas)');
+
+select lb_set('rI1', pg_temp.res('E-I1', 'Emp B con OC', 'confirmed', 1100, 1102, 'P26-1'));
+select public.hostal_emp_add_doc_ref(lb_get('rI1'), 'oc', 'OC-EMPRESA-B-1', current_date, null, null, null, 'tester');
+select lb_assert(not public.hostal_emp_has_missing(pg_temp.miss('rI1')), 'I1: con la OC de su empresa no falta nada');
+update public.hostal_reservations set company_id = pg_temp.cid('Emp Q con OC dos') where id = lb_get('rI1');
+select lb_assert(pg_temp.rev('rI1'), 'I1: cambio de empresa con documentos: queda «revisión de cambio de empresa pendiente»');
+select lb_assert(public.hostal_emp_has_missing(pg_temp.miss('rI1')), 'I1: la OC de la empresa anterior NO satisface a la empresa actual');
+select lb_assert(jsonb_array_length(pg_temp.miss('rI1')->'commercial_missing') = 1, 'I1: el requisito de la empresa actual figura sin cumplir');
+select lb_assert((select count(*) from public.hostal_doc_refs where reservation_id = lb_get('rI1') and status = 'vigente' and company_id = pg_temp.cid('Emp B con OC')) = 1, 'I1: el documento histórico NO se elimina ni se reasigna: conserva su empresa original');
+select lb_assert((select count(*) from public.hostal_emp_events where reservation_id = lb_get('rI1') and event = 'company_change_pending') = 1, 'I1: el cambio queda en el historial');
+select lb_assert((select company_id from public.hostal_reservation_doc_terms where reservation_id = lb_get('rI1')) = pg_temp.cid('Emp B con OC'), 'I1: las condiciones guardadas no se reescriben en silencio');
+select lb_assert((select company_review from public.hostal_emp_doc_control(current_date + 2000) where reservation_id = lb_get('rI1')), 'I1: el tablero lo muestra como revisión pendiente');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_add_doc_ref(%s,'oc','OC-NUEVA','2026-01-01',null,null,null,'x')$$, lb_get('rI1'))) like '22023:REVISION_EMPRESA_PENDIENTE%', 'I1: no se registran documentos nuevos mientras la revisión siga pendiente');
+select lb_assert(public.hostal_emp_checkout_review(lb_get('rI1'), false, '', 'x')->>'result' = 'requiere_revision', 'I1: el check-out exige revisión explícita con la revisión de empresa pendiente');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_resolve_company_change(%s,'nuevas_condiciones','corto','x')$$, lb_get('rI1'))) like '22023:MOTIVO_INVALIDO%', 'I1: resolver exige motivo');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_resolve_company_change(%s,'borrar','Motivo suficiente para resolver','x')$$, lb_get('rI1'))) like '22023:ACCION_INVALIDA%', 'I1: acción desconocida rechazada');
+select lb_assert(public.hostal_emp_resolve_company_change(lb_get('rI1'), 'nuevas_condiciones', 'Cambio de empresa confirmado por recepción', 'recep')->>'result' = 'resuelto', 'I1: se resuelve explícitamente con las condiciones de la empresa actual');
+select lb_assert(not pg_temp.rev('rI1') and jsonb_array_length(pg_temp.miss('rI1')->'commercial_missing') = 1, 'I1: resuelta la revisión, la OC de la otra empresa sigue sin satisfacer a la actual');
+select lb_assert((select count(*) from public.hostal_doc_refs where reservation_id = lb_get('rI1') and company_id = pg_temp.cid('Emp B con OC')) = 1, 'I1: el historial documental permanece');
+select lb_assert((select detail->>'reason' from public.hostal_emp_events where reservation_id = lb_get('rI1') and event = 'company_change_resolved') like 'Cambio de empresa confirmado%' and (select actor_ref from public.hostal_emp_events where reservation_id = lb_get('rI1') and event = 'company_change_resolved') = 'recep', 'I1: la resolución registra usuario y motivo');
+select public.hostal_emp_add_doc_ref(lb_get('rI1'), 'oc', 'OC-EMPRESA-Q-1', current_date, null, null, null, 'tester');
+select lb_assert(not public.hostal_emp_has_missing(pg_temp.miss('rI1')), 'I1: con la OC de la empresa actual, queda cubierta');
+-- cambio a «sin empresa»
+update public.hostal_reservations set company_id = null where id = lb_get('rI1');
+select lb_assert(pg_temp.rev('rI1'), 'I1: cambio de empresa a null: revisión pendiente (no queda «completa» por documentos ajenos)');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_resolve_company_change(%s,'nuevas_condiciones','Sin empresa asignada, probando','x')$$, lb_get('rI1'))) like '22023:EMPRESA_SIN_SEGUIMIENTO%', 'I1: sin empresa no hay condiciones que adoptar');
+select lb_assert(public.hostal_emp_resolve_company_change(lb_get('rI1'), 'sin_seguimiento', 'Pasó a ser un huésped particular', 'admin')->>'result' = 'resuelto', 'I1: la excepción «sin seguimiento» se registra');
+select lb_assert(not (pg_temp.miss('rI1')->>'tracked')::boolean and (select actor_ref from public.hostal_emp_events where reservation_id = lb_get('rI1') and event = 'company_change_resolved' and detail->>'action' = 'sin_seguimiento') = 'admin', 'I1: la operación queda sin seguimiento, con usuario y motivo en el historial');
+select lb_assert(public.hostal_emp_resolve_company_change(lb_get('rI1'), 'sin_seguimiento', 'Motivo suficiente de nuevo', 'x')->>'result' = 'sin_revision', 'I1: sin revisión pendiente no hay nada que resolver');
+
+-- vuelve a la empresa original: se resuelve sola
+select lb_set('rI2', pg_temp.res('E-I2', 'Emp B con OC', 'confirmed', 1110, 1112, 'P26-2'));
+select public.hostal_emp_add_doc_ref(lb_get('rI2'), 'oc', 'OC-EMPRESA-B-2', current_date, null, null, null, 'tester');
+update public.hostal_reservations set company_id = pg_temp.cid('Emp Q con OC dos') where id = lb_get('rI2');
+select lb_assert(pg_temp.rev('rI2'), 'I2: revisión pendiente tras el cambio');
+update public.hostal_reservations set company_id = pg_temp.cid('Emp B con OC') where id = lb_get('rI2');
+select lb_assert(not pg_temp.rev('rI2') and not public.hostal_emp_has_missing(pg_temp.miss('rI2')), 'I2: al volver a la empresa original, la revisión se resuelve sola');
+select lb_assert((select count(*) from public.hostal_emp_events where reservation_id = lb_get('rI2') and event = 'company_change_resolved' and detail->>'action' = 'empresa_restituida') = 1, 'I2: la resolución automática queda en el historial');
+
+-- sin documentos: las condiciones se rehacen con las de la empresa nueva y se conserva la copia anterior en el historial
+select lb_set('rI3', pg_temp.res('E-I3', 'Emp B con OC', 'confirmed', 1120, 1122, 'P26-3'));
+update public.hostal_reservations set company_id = pg_temp.cid('Emp C OC o HES') where id = lb_get('rI3');
+select lb_assert((select company_id from public.hostal_reservation_doc_terms where reservation_id = lb_get('rI3')) = pg_temp.cid('Emp C OC o HES') and not pg_temp.rev('rI3'), 'I3: sin documentos vigentes, las condiciones pasan a la nueva empresa');
+select lb_assert((select detail->'previous_terms'->>'company_id' from public.hostal_emp_events where reservation_id = lb_get('rI3') and event = 'company_change_resolved') = pg_temp.cid('Emp B con OC')::text, 'I3: la copia anterior queda en el historial');
+
+-- ---- 2. Facturación: seguimiento administrativo independiente ------------------------------------------------------------------
+select lb_set('rF1', pg_temp.res('E-F1', 'Emp A sin OC', 'checked_out', 1130, 1132, 'P26-4'));
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2000) where reservation_id = lb_get('rF1') and tax_pending and jsonb_array_length(commercial_missing) = 0 and not ceco_missing and not company_review) = 1, 'F1: requisitos comerciales satisfechos y facturación pendiente: aparece SOLO por facturación');
+select public.hostal_emp_add_doc_ref(lb_get('rF1'), 'factura', 'F-FICT-1', current_date, null, null, null, 'tester');
+select lb_assert((select invoice_status from public.hostal_reservations where id = lb_get('rF1')) = 'pending', 'F1: registrar una referencia de factura NO modifica invoice_status');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2000) where reservation_id = lb_get('rF1')) = 1, 'F1: la referencia no equivale a facturación completada: la decide el módulo financiero (invoice_status)');
+update public.hostal_reservations set invoice_status = 'invoiced' where id = lb_get('rF1');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2000) where reservation_id = lb_get('rF1')) = 0, 'F1: al quedar facturada en el módulo financiero, sale del seguimiento');
+select lb_set('rF2', pg_temp.res('E-F2', 'Emp A sin OC', 'confirmed', 1140, 1142, 'P26-5'));
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2000) where reservation_id = lb_get('rF2')) = 0, 'F2: una estadía que aún no termina no se marca por facturación');
+select lb_set('rF3', pg_temp.res('E-F3', 'Emp B con OC', 'checked_out', 1150, 1152, 'P26-6'));
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2000) where reservation_id = lb_get('rF3') and tax_pending and jsonb_array_length(commercial_missing) = 1) = 1, 'F3: una reserva con varias clases de pendiente es UNA sola fila');
+select lb_assert((select count(distinct reservation_id) = count(*) from public.hostal_emp_doc_control(current_date + 2000)), 'el tablero nunca repite una reserva (los totales no suman categorías superpuestas)');
+
+-- ---- 3. CECO por reserva o por pasajero ---------------------------------------------------------------------------------------
+select lb_set('rP1', pg_temp.res('E-P1', 'Emp P ceco por pasajero', 'confirmed', 1160, 1162, 'P26-7', 'FICT-001'));
+update public.hostal_reservations set companions_json = jsonb_build_array(jsonb_build_object('name','Acomp Dos','guest_id', pg_temp.gid('FICT-002')), jsonb_build_object('name','Acomp Sin Identificar')) where id = lb_get('rP1');
+select public.hostal_emp_add_doc_ref(lb_get('rP1'), 'oc', 'OC-P-1', current_date, null, null, null, 'tester');
+select lb_assert((pg_temp.miss('rP1')->>'ceco_mode') = 'pasajero' and (pg_temp.miss('rP1')->>'ceco_missing')::boolean and jsonb_array_length(pg_temp.miss('rP1')->'ceco_missing_guests') = 2, 'P1: modalidad por pasajero: faltan el titular y el acompañante identificado');
+select lb_assert((pg_temp.miss('rP1')->>'ceco_unidentified')::int = 1, 'P1: el acompañante sin identificar se informa como pendiente (sin vincular por nombre)');
+select public.hostal_emp_add_doc_ref(lb_get('rP1'), 'ceco', 'CC-COMUN', current_date, null, null, null, 'tester');
+select lb_assert(jsonb_array_length(pg_temp.miss('rP1')->'ceco_missing_guests') = 2, 'P1: un CECO sin pasajero asociado NO cubre a los pasajeros en modalidad individual');
+select public.hostal_emp_add_doc_ref(lb_get('rP1'), 'ceco', 'CC-1', current_date, null, pg_temp.gid('FICT-001'), null, 'tester');
+select lb_assert((pg_temp.miss('rP1')->'ceco_missing_guests') = to_jsonb(array[pg_temp.gid('FICT-002')]), 'P1: el CECO del titular cubre solo al titular');
+select public.hostal_emp_add_doc_ref(lb_get('rP1'), 'ceco', 'CC-2', current_date, null, pg_temp.gid('FICT-002'), null, 'tester');
+select lb_assert((pg_temp.miss('rP1')->>'ceco_missing')::boolean and jsonb_array_length(pg_temp.miss('rP1')->'ceco_missing_guests') = 0, 'P1: cubiertos los identificados, el acompañante sin identificar mantiene el pendiente');
+update public.hostal_reservations set companions_json = jsonb_build_array(jsonb_build_object('name','Acomp Dos','guest_id', pg_temp.gid('FICT-002'))) where id = lb_get('rP1');
+select lb_assert(not (pg_temp.miss('rP1')->>'ceco_missing')::boolean, 'P1: con todos los pasajeros identificados y cubiertos, el requisito se cumple');
+update public.hostal_reservations set companions_json = jsonb_build_array(jsonb_build_object('name','Otro','guest_id', pg_temp.gid('FICT-003'))) where id = lb_get('rP1');
+select lb_assert((pg_temp.miss('rP1')->'ceco_missing_guests') = to_jsonb(array[pg_temp.gid('FICT-003')]) and (pg_temp.miss('rP1')->>'ceco_orphan_refs')::int = 1,
+  'P1: la referencia de un pasajero que ya no pertenece a la reserva no satisface a los actuales (se informa como huérfana, no se elimina)');
+select lb_assert((select count(*) from public.hostal_doc_refs where reservation_id = lb_get('rP1') and guest_id = pg_temp.gid('FICT-002') and status = 'vigente') = 1, 'P1: la referencia del pasajero retirado se conserva');
+select lb_set('rP2', pg_temp.res('E-P2', 'Emp E con CECO', 'confirmed', 1170, 1172, 'P26-8', 'FICT-001'));
+select lb_assert((pg_temp.miss('rP2')->>'ceco_mode') = 'reserva' and (pg_temp.miss('rP2')->>'ceco_missing')::boolean, 'P2: modalidad por reserva (anterior): falta el CECO');
+select public.hostal_emp_add_doc_ref(lb_get('rP2'), 'ceco', 'CC-ANT', current_date, null, null, null, 'tester');   -- CECO común de la reserva
+select lb_assert(not (pg_temp.miss('rP2')->>'ceco_missing')::boolean, 'P2: por reserva basta un CECO vigente (comportamiento anterior intacto)');
+select public.hostal_emp_adjust_reservation_terms(lb_get('rP2'), true, true, '[]', 'Esta operación exige CECO por persona', 'admin', 'pasajero');
+select lb_assert((pg_temp.miss('rP2')->>'ceco_mode') = 'pasajero' and (pg_temp.miss('rP2')->>'ceco_missing')::boolean, 'P2: el superadministrador puede pasar UNA operación a CECO por pasajero (con motivo)');
+
+-- ---- 4. Incorporación supervisada de estadías vigentes ------------------------------------------------------------------------
+select lb_set('rN1', pg_temp.res('E-N1', 'Emp S configurada despues', 'checked_in', -1, 1, 'P26-9'));
+select lb_set('rN2', pg_temp.res('E-N2', 'Emp S configurada despues', 'confirmed', 1180, 1182, 'P26-10'));
+select lb_set('rN3', pg_temp.res('E-N3', 'Emp S configurada despues', 'checked_out', 1190, 1192, 'P26-11'));
+select lb_set('rN4', pg_temp.res('E-N4', 'Emp S configurada despues', 'cancelled', 1200, 1202, 'P26-12'));
+select lb_set('rN5', pg_temp.res('E-N5', 'Emp S configurada despues', 'confirmed', 1210, 1212, 'P26-13', 'FICT-001', 'EXTERNAL'));
+select lb_set('rN6', pg_temp.res('E-N6', 'Emp S configurada despues', 'confirmed', -30, -28, 'P26-14'));   -- confirmada con salida ya pasada: no es una estadía vigente
+select public.hostal_emp_set_company_terms(pg_temp.cid('Emp S configurada despues'), '{"doc_tracking":true}', '[["oc"]]', 'test');
+select lb_assert((select count(*) from public.hostal_reservation_doc_terms where reservation_id in (select id from public.hostal_reservations where code like 'E-N%')) = 0, 'N: configurar la empresa NO toca las reservas existentes');
+select lb_assert((select count(*) from public.hostal_emp_incorporation_scope(pg_temp.cid('Emp S configurada despues'))) = 2, 'N: el alcance previo muestra solo las estadías vigentes (alojada actual y confirmada próxima)');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_incorporate_current(%s, 5, 'x')$$, pg_temp.cid('Emp S configurada despues'))) like '22023:ALCANCE_CAMBIO%', 'N: si la cantidad confirmada no coincide con el alcance real, no se aplica');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_incorporate_current(%s, 1, 'x')$$, pg_temp.cid('Emp T sin seguimiento'))) like '22023:EMPRESA_SIN_SEGUIMIENTO%', 'N: una empresa sin seguimiento no se incorpora');
+select lb_assert((public.hostal_emp_incorporate_current(pg_temp.cid('Emp S configurada despues'), 2, 'admin')->>'count')::int = 2, 'N: se incorporan exactamente las 2 estadías vigentes');
+select lb_assert((select count(*) from public.hostal_reservation_doc_terms where reservation_id in (select id from public.hostal_reservations where code in ('E-N3','E-N4','E-N5','E-N6'))) = 0, 'N: no se incorpora la historia finalizada, canceladas, externas ni confirmadas vencidas');
+select lb_assert((select count(*) from public.hostal_doc_refs where reservation_id in (lb_get('rN1'), lb_get('rN2'))) = 0, 'N: ningún documento se marca como recibido sin evidencia');
+select lb_assert((select count(*) from public.hostal_emp_events where event = 'historical_incorporated' and actor_ref = 'admin' and detail->>'origin' = 'incorporacion_vigente') = 3, 'N: queda el usuario responsable y el origen (2 reservas + el lote)');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2) where reservation_id in (lb_get('rN1'), lb_get('rN2'))) = 1, 'N: la estadía vigente creada antes de la activación aparece en el tablero tras incorporarse (la próxima, aún lejana, no)');
+select lb_assert((public.hostal_emp_incorporate_current(pg_temp.cid('Emp S configurada despues'), 0, 'admin')->>'count')::int = 0, 'N: repetir la acción no incorpora nada más');
+
+-- ---- 5. Paginación del tablero ------------------------------------------------------------------------------------------------
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2000, 2, 0)) = 2, 'paginación: el límite se respeta');
+select lb_assert((select count(*) from (select reservation_id from public.hostal_emp_doc_control(current_date + 2000, 1000, 0)) a) = (select count(*) from public.hostal_emp_doc_control(current_date + 2000, 2, 0)) + (select count(*) from public.hostal_emp_doc_control(current_date + 2000, 1000, 2)), 'paginación: dos páginas suman el total sin perder ni repetir filas');
+select lb_assert((select count(distinct reservation_id) from (select * from public.hostal_emp_doc_control(current_date + 2000, 3, 0) union all select * from public.hostal_emp_doc_control(current_date + 2000, 3, 3)) a) = 6, 'paginación: páginas consecutivas son disjuntas');
+
+-- ---- 6. Eliminación de reservas: la evidencia se archiva -----------------------------------------------------------------------
+select lb_set('rX1', pg_temp.res('E-X-DEL', 'Emp B con OC', 'confirmed', 1220, 1222, 'P26-1'));
+select public.hostal_emp_add_doc_ref(lb_get('rX1'), 'oc', 'OC-A-ARCHIVAR', current_date, null, null, null, 'tester');
+delete from public.hostal_reservations where id = lb_get('rX1');
+select lb_assert((select count(*) from public.hostal_doc_refs where reservation_id = lb_get('rX1')) = 0, 'eliminar la reserva elimina sus filas vivas (cascada)…');
+select lb_assert((select detail->'refs'->0->>'reference' from public.hostal_emp_events where reservation_id = lb_get('rX1') and event = 'reservation_deleted') = 'OC-A-ARCHIVAR'
+   and (select detail->'terms' is not null from public.hostal_emp_events where reservation_id = lb_get('rX1') and event = 'reservation_deleted'), '…pero antes se archivan las referencias y las condiciones en el historial append-only');
+select lb_set('rX2', pg_temp.res('E-X-DEL2', 'Emp T sin seguimiento', 'confirmed', 1230, 1232, 'P26-2'));
+delete from public.hostal_reservations where id = lb_get('rX2');
+select lb_assert((select count(*) from public.hostal_emp_events where reservation_id = lb_get('rX2')) = 0, 'una reserva sin datos documentales se elimina sin escribir nada (flujo actual intacto)');
+
+-- ---- 7. Acceso directo de usuarios del navegador a las reservas ----------------------------------------------------------------
+select lb_set('rR1', pg_temp.res('E-R1', 'Emp B con OC', 'checked_in', 1240, 1242, 'P26-3'));
+set role authenticated;
+update public.hostal_reservations set status = 'checked_out' where code = 'E-R1';
+delete from public.hostal_reservations where code = 'E-R1';
+reset role;
+select lb_assert((select status from public.hostal_reservations where code = 'E-R1') = 'checked_in', 'authenticated con RLS sin políticas: ni el UPDATE directo del estado ni el DELETE directo alcanzan la reserva (el control documental del servidor no se puede eludir)');
+set role anon;
+select lb_assert(public.lb_err($$update public.hostal_reservations set status = 'checked_out' where code = 'E-R1'$$) like '42501:%', 'anon: sin privilegios sobre las reservas');
+reset role;
+select lb_assert((select status from public.hostal_reservations where code = 'E-R1') = 'checked_in', 'la reserva sigue intacta tras los intentos directos');
+select lb_assert((select count(*) from pg_policies where tablename = 'hostal_reservations') = 0, 'hostal_reservations sigue sin políticas (el control documental depende de ello)');
+reset role;
+
+-- ---- 8. Cambio de titular y redistribución de acompañantes (CECO por pasajero) ----------------------------------------------------
+set role service_role;
+update public.hostal_reservations set guest_id = pg_temp.gid('FICT-003'), companions_json = '[]'::jsonb where id = lb_get('rP1');
+select lb_assert((pg_temp.miss('rP1')->'ceco_missing_guests') = to_jsonb(array[pg_temp.gid('FICT-003')]), 'titular nuevo: exige su propio CECO; los CECO del titular anterior no lo cubren');
+select lb_assert((pg_temp.miss('rP1')->>'ceco_orphan_refs')::int = 2, 'los CECO del titular y del acompañante anteriores se conservan como huérfanos (no se eliminan ni se reasignan)');
+select lb_assert((select count(*) from public.hostal_doc_refs where reservation_id = lb_get('rP1') and kind = 'ceco' and status = 'vigente') = 3, 'los 3 CECO registrados siguen vigentes en su historial');
+
+-- ---- 9. Comportamiento de los triggers cuando NINGUNA empresa tiene seguimiento (equivale a la bandera apagada) ------------------------
+insert into public.hostal_companies (name) values ('Emp U1 sin config'), ('Emp U2 sin config');
+select lb_set('ev0', (select count(*) from public.hostal_emp_events));
+select lb_set('tm0', (select count(*) from public.hostal_reservation_doc_terms));
+select lb_set('rU1', pg_temp.res('E-U1', 'Emp U1 sin config', 'confirmed', 1300, 1302, 'P26-6'));
+update public.hostal_reservations set company_id = pg_temp.cid('Emp U2 sin config') where id = lb_get('rU1');
+update public.hostal_reservations set company_id = null where id = lb_get('rU1');
+update public.hostal_reservations set status = 'checked_in', notes = 'x' where id = lb_get('rU1');
+delete from public.hostal_reservations where id = lb_get('rU1');
+select lb_assert((select count(*) from public.hostal_emp_events) = lb_get('ev0') and (select count(*) from public.hostal_reservation_doc_terms) = lb_get('tm0'),
+  'sin empresas configuradas, crear, editar, cambiar de empresa y eliminar reservas NO escribe nada en las tablas de E01 (los triggers son inertes)');
