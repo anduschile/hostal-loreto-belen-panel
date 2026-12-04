@@ -105,9 +105,21 @@ export async function verifyPending(reservationId: number, actor: string, db: Db
 }
 
 /** Todo lo que necesita el bloque del dashboard. Si CUALQUIERA de las dos consultas falla, lanza: nunca se muestra «0 pendientes» por un fallo. */
-export async function loadControl(horizon: string, db: Db = real()): Promise<{ rows: ControlRow[]; pending: PendingVerification[] }> {
-    const [rows, pending] = await Promise.all([getDocControl(horizon, db), getPendingVerifications(db)]);
-    return { rows, pending };
+export async function loadControl(horizon: string, db: Db = real()): Promise<{ rows: ControlRow[]; pending: PendingVerification[]; coverage: Coverage }> {
+    const [rows, pending, coverage] = await Promise.all([getDocControl(horizon, db), getPendingVerifications(db), getCoverage(db)]);
+    return { rows, pending, coverage };
+}
+
+/** Ingreso explícito de una estadía histórica creada directamente como finalizada (motivo y usuario en el historial). */
+export async function recordHistoricalEntry(reservationId: number, reason: string, actor: string, db: Db = real()): Promise<{ result: string }> {
+    return call(db, "hostal_emp_record_historical_entry", { p_reservation_id: reservationId, p_reason: reason, p_actor: actor });
+}
+
+/** Cobertura del control: empresas y reservas realmente bajo seguimiento. «0 pendientes» solo significa «todo revisado» si hay algo bajo seguimiento. */
+export type Coverage = { companies_tracking: number; reservations_open: number; reservations_total: number };
+export async function getCoverage(db: Db = real()): Promise<Coverage> {
+    const c = await call<Partial<Coverage> | null>(db, "hostal_emp_coverage", {});
+    return { companies_tracking: Number(c?.companies_tracking ?? 0), reservations_open: Number(c?.reservations_open ?? 0), reservations_total: Number(c?.reservations_total ?? 0) };
 }
 
 export type CompanyChangeAction = "nuevas_condiciones" | "sin_seguimiento";

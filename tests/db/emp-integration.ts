@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { guardCheckout, type DocPendingBody } from "../../src/lib/docs/checkoutGuard";
 import { docControlEnabled, checkoutTime, HOSTAL_TZ } from "../../src/lib/docs/config";
-import { addDocRef, adjustTerms, DocError, getMissing, getReservationTerms, incorporateCurrent, incorporateHistorical, incorporationScope, invalidateDocRef, listRefs, loadControl, resolveCompanyChange, setCompanyTerms, verifyPending, type Db } from "../../src/lib/docs/repository";
+import { addDocRef, adjustTerms, getCoverage, recordHistoricalEntry, DocError, getMissing, getReservationTerms, incorporateCurrent, incorporateHistorical, incorporationScope, invalidateDocRef, listRefs, loadControl, resolveCompanyChange, setCompanyTerms, verifyPending, type Db } from "../../src/lib/docs/repository";
 import { addDays, horizonDay, localDay, summarize, zonedInstant } from "../../src/lib/docs/exitControl";
 
 const url = process.env.LB_TEST_DB_URL!;
@@ -80,7 +80,7 @@ async function main() {
     // 1. Empresa configurada por id; reservas nuevas reciben sus condiciones; el tablero las clasifica con la zona y hora de salida del hostal
     const c1 = company("Integ Empresa Uno");
     await setCompanyTerms(c1, { internal_quote: false, send_quote_to_client: false, direct_booking: false, pending_roster_allowed: false, ceco_required: false, doc_tracking: true, notes: null, groups: [["oc", "hes"]] }, "Superadmin Ficticio", db);
-    const load = async () => { const { rows, pending } = await loadControl(horizonDay(clock()), db); return summarize(rows, clock(), CHECKOUT, undefined, pending); };
+    const load = async () => { const { rows, pending, coverage } = await loadControl(horizonDay(clock()), db); return summarize(rows, clock(), CHECKOUT, undefined, pending, coverage); };
     const B = (await load()).counts;   // la base ya trae datos de las pruebas anteriores: se compara contra esta línea base
     const D = (c: typeof B) => ({ u: c.urgentes - B.urgentes, p: c.proximas - B.proximas, r: c.retiradas - B.retiradas, v: c.verificacion - B.verificacion, t: c.total - B.total });
     const r1 = reservation("I-1", c1, "checked_in", -1, 0, "IA1");   // sale hoy
@@ -252,6 +252,17 @@ async function main() {
     s = await load();
     assert.ok(!s.facturacion.some((x) => x.reservation_id === bill));
     ok("facturación pendiente: seguimiento independiente; sale solo cuando el módulo financiero la marca facturada");
+
+    // 15. Prompt 27: cobertura real, ingreso histórico y CECO por pasajeros declarados (doble con un solo pasajero identificado)
+    const cov = await getCoverage(db);
+    assert.ok(cov.companies_tracking >= 1 && cov.reservations_open >= 1 && cov.reservations_total >= cov.reservations_open, "la cobertura cuenta empresas y reservas bajo seguimiento");
+    s = await load();
+    assert.deepEqual(s.coverage, cov, "el resumen del dashboard lleva la cobertura");
+    const hres = reservation("I-HIST27", c4, "checked_out", -40, -38, "IA12");
+    assert.deepEqual(await recordHistoricalEntry(hres, "Estadía anterior al sistema, regularizada", ACTOR, db), { result: "registrado" });
+    await assert.rejects(() => recordHistoricalEntry(hres, "corto", ACTOR, db), "el motivo es obligatorio (mínimo 10 caracteres)");
+    assert.equal(admin(`select count(*) from public.hostal_emp_events where reservation_id = ${hres} and event = 'historical_entry'`), "1");
+    ok("cobertura real en el resumen; ingreso histórico explícito con motivo y usuario en el historial");
 
     // 11. Bandera apagada: la guarda no toca la base
     const off = await guardCheckout({ ...base, reservationId: r5, review: undefined, db: pgDb(["hostal_emp_checkout_review", "hostal_emp_mark_verification_pending"]), enabled: false });

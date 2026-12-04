@@ -90,7 +90,7 @@ Archivo: `docs/lb-emp/migraciones/E01_empresas_control_documental.sql` (+ `E01_r
 | Restricciones | CHECK de tipos/procedencia/estado/largos; categoría generada; coherencia procedencia↔categoría |
 | Índices | parcial de vigentes por reserva; único parcial anti-duplicado |
 | Triggers | append-only del historial; copia de condiciones (`AFTER INSERT` y `AFTER UPDATE OF company_id` en `hostal_reservations`, con revisión de cambio de empresa); **archivo previo a la eliminación** de una reserva (`BEFORE DELETE`, no bloquea) |
-| RPC (14) | `set_company_terms`, `add_doc_ref`, `invalidate_doc_ref`, `adjust_reservation_terms`, `incorporate_historical`, `checkout_review`, `doc_control`, `mark_verification_pending`, `verify_pending`, `pending_verifications`, **`resolve_company_change`, `incorporation_scope`, `incorporate_current`** (+ `hostal_emp_missing`, 2 funciones puras y 8 auxiliares internas = **24 funciones**, todas solo `service_role`). Todo el archivo es transaccional (`begin … commit`) |
+| RPC (16) | `set_company_terms`, `add_doc_ref`, `invalidate_doc_ref`, `adjust_reservation_terms`, `incorporate_historical`, `checkout_review`, `doc_control`, `mark_verification_pending`, `verify_pending`, `pending_verifications`, **`resolve_company_change`, `incorporation_scope`, `incorporate_current`, `record_historical_entry`, `coverage`** (+ `hostal_emp_missing`, 2 funciones puras y 8 auxiliares internas = **26 funciones**, todas solo `service_role`). Todo el archivo es transaccional (`begin … commit`) |
 | Políticas RLS | **ninguna** (RLS sin políticas) |
 | Columnas en tablas existentes | **ninguna** |
 
@@ -114,10 +114,10 @@ Archivo: `docs/lb-emp/migraciones/E01_empresas_control_documental.sql` (+ `E01_r
 
 | Suite | Resultado |
 |---|---|
-| `npm test` (rama independiente) | **338/338** (277 de la base `origin/master` + 61 nuevas) |
-| BD aislada `tests/db/run-emp.mjs` | **333/333** (compat. A, B y B reaplicada: 21 c/u; `51_emp_documental.sql`: 228; concurrencia: 2 + 2; código real con la bandera encendida contra E01: 15; rollback: negativa con datos + ejecución confirmada; compat. A tras rollback: 21) |
+| `npm test` (rama independiente) | **346/346** (277 de la base `origin/master` + 69 nuevas) |
+| BD aislada `tests/db/run-emp.mjs` | **359/359** (Prompt 27: +26; detalle anterior: 333) (compat. A, B y B reaplicada: 21 c/u; `51_emp_documental.sql`: 228; concurrencia: 2 + 2; código real con la bandera encendida contra E01: 15; rollback: negativa con datos + ejecución confirmada; compat. A tras rollback: 21) |
 | SEG-03B `run-seg03b.mjs` | **172/172** (sin cambios) |
-| Composición con LB-COT-02 (comprobación única, no incluida en esta rama) | **632/632**: suite completa de la rama de cotizaciones (01+02+03) con esta E01 y esta `51` aplicadas encima |
+| Composición con LB-COT-02 (comprobación única, no incluida en esta rama) | **657/657**: suite completa de la rama de cotizaciones (01+02+03) con esta E01 y esta `51` aplicadas encima |
 | `next build` | correcto (aparece `/panel/documentos`) |
 | `tsc --noEmit` | **10 errores, todos históricos** (los mismos que `origin/master`; ninguno nuevo) |
 | `npm audit` / `npm audit --omit=dev` | **0 vulnerabilidades** |
@@ -230,7 +230,7 @@ Alcance congelado: solo estos hallazgos; la arquitectura no se rehízo. Todo det
 - **Eliminar una reserva** borraba por cascada sus referencias y condiciones. Protección acotada: un trigger `BEFORE DELETE` las **archiva** en el historial append-only (sin FK) con el código, estado, fechas, condiciones y todas las referencias; no bloquea la eliminación (flujo actual intacto) y no escribe nada si la reserva no tiene datos documentales (probado).
 
 ### 13.7 Migración y reversión
-- E01 es transaccional completa (`begin … commit`), independiente de 02/03 (probada en la base aislada con y sin ellas: 632/632 con la suite completa de LB-COT-02) y con permisos verificados (24 funciones; 14 RPC + 2 puras ejecutables solo por `service_role`; ninguna por `PUBLIC`/`anon`/`authenticated`).
+- E01 es transaccional completa (`begin … commit`), independiente de 02/03 (probada en la base aislada con y sin ellas: 632/632 con la suite completa de LB-COT-02) y con permisos verificados (26 funciones; 16 RPC + 2 puras ejecutables solo por `service_role`; ninguna por `PUBLIC`/`anon`/`authenticated`).
 - **Estrategia principal de reversión: apagar `LB_EMP_DOC_CONTROL` y conservar los datos.** Con la bandera apagada la aplicación no consulta nada de E01. Los triggers permanecen instalados pero son **inertes mientras ninguna empresa tenga seguimiento configurado** (la configuración solo se escribe por la API protegida por la bandera): al crear, editar, cambiar de empresa o eliminar reservas solo leen `hostal_company_terms`/tablas propias y no escriben nada (probado). Si hubo empresas configuradas, los triggers siguen copiando condiciones y archivando al eliminar, lo cual es deseable para no perder trazabilidad.
 - `E01_rollback.sql` (borra estructuras **y datos**) es último recurso: es transaccional y **se niega a ejecutarse si existe cualquier dato** salvo confirmación explícita (`set lb.emp_rollback_confirmar = 'ELIMINAR DATOS'`). No se recomienda con datos reales sin respaldo previo (`pg_dump` de las 6 tablas) y evaluación específica.
 
@@ -238,3 +238,26 @@ Alcance congelado: solo estos hallazgos; la arquitectura no se rehízo. Todo det
 - Granularidad por pasajero de **OC/HES** (Multiexport/AquaChile) sigue siendo una definición comercial pendiente; hoy solo el CECO la tiene.
 - La paginación por desplazamiento puede omitir una fila si los datos cambian a mitad de una lectura de miles de filas; se deduplica y la siguiente actualización (60 s) lo corrige.
 - Las capturas actualizadas son de componentes reales con datos ficticios, no del sistema contra Supabase.
+
+## 14. Cierre de la revisión del PR #14 (Prompt 27)
+
+Sin ampliar el alcance ni la arquitectura. Todo sigue detrás de `LB_EMP_DOC_CONTROL`; E01 sigue **sin aplicarse**.
+
+### 14.1 Cobertura efectiva del CECO
+- **Por pasajero:** se evalúan los **ocupantes declarados** (`adults + children`), no solo `companions_json`. Faltan identificar `max(declarados − pasajeros con ficha, acompañantes con nombre sin ficha + titular sin ficha, 0)`. Mientras quede algún pasajero aplicable sin identificar el CECO **no está completo**. Pruebas SQL con habitación **doble** y **triple** con identificación incompleta (un pasajero con CECO no basta).
+- **Común por reserva:** solo satisface la referencia vigente de la empresa actual y **sin pasajero** o de un pasajero **vigente** de la reserva; una referencia individual huérfana (de alguien que ya no viaja) no cumple.
+
+### 14.2 Aislamiento por empresa
+- `company_id` nulo **ya no es comodín**: un documento sin empresa no satisface ningún requisito (solo lo haría una asociación explícita, autorizada y auditada, que esta versión no implementa).
+- El índice anti‑duplicado incluye la empresa (`coalesce(company_id,0)`): la referencia de la empresa anterior ya no bloquea la equivalente de la nueva. Se conserva la historia; no hay reasignación ni borrado silenciosos.
+
+### 14.3 Rutas que dejan una reserva en «checked_out»
+- **POST /api/reservations** ya no permite crear directamente en `checked_out` (409 `checkout_directo_no_permitido`). La estadía histórica legítima se ingresa con `historical_entry.reason` (10–300 caracteres): la RPC `hostal_emp_record_historical_entry` deja un evento `historical_entry` con usuario (de la sesión) y fecha; la reserva sigue en alerta si le falta documentación. Si ese registro falla queda «verificación pendiente», nunca «completo».
+- **PUT /api/reservations:** además del cambio de empresa, el cambio de **titular, acompañantes u ocupantes** junto con el check-out se rechaza (409 `pasajeros_y_salida_simultaneos`): la comprobación debe corresponder a los pasajeros efectivos. Con los mismos pasajeros (aunque cambie el orden) se comprueba normalmente. Cambiar pasajeros **sin** check-out sigue siendo posible.
+- **Nunca** se bloquea físicamente la salida ni se mantiene una habitación ocupada: ambos rechazos son de **datos** y se resuelven guardando primero un cambio y luego el otro; el check-out con documentación pendiente sigue saliendo con observación.
+
+### 14.4 Indicador de cobertura del dashboard
+- `hostal_emp_coverage()` entrega empresas con control, reservas bajo seguimiento y total con condiciones. La vista muestra una línea compacta y distingue: **control activo sin pendientes** (verde, con la cantidad bajo seguimiento), **control activo con pendientes**, **sin empresas configuradas** (ámbar: «0 pendientes NO significa que todo esté revisado»), **empresas sin reservas bajo seguimiento** (ámbar) y **fallo técnico** (rojo, sin ceros). No se rediseñó el dashboard.
+
+### 14.5 Validación (datos ficticios; PostgreSQL aislado)
+`npm test` **346/346** · BD propia **359/359** · composición con LB-COT-02 **657/657** · SEG-03B **172/172** · build correcto · `tsc` **10** históricos · `npm audit` y `npm audit --omit=dev`: 0 vulnerabilidades · `git diff --check` limpio. Capturas: carpeta de entrega `_entrega_prompt27/capturas` (fuera del repositorio).

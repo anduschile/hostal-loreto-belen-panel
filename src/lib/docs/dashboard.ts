@@ -5,6 +5,6 @@ import { horizonDay, summarize, type Summary } from "./exitControl";
 import { loadControl, type Db } from "./repository";
 
 export async function loadSummary(now: Date = new Date(), db?: Db): Promise<Summary> {
-    const { rows, pending } = await loadControl(horizonDay(now), db);
-    return summarize(rows, now, checkoutTime(), undefined, pending);
+    const { rows, pending, coverage } = await loadControl(horizonDay(now), db);
+    return summarize(rows, now, checkoutTime(), undefined, pending, coverage);
 }

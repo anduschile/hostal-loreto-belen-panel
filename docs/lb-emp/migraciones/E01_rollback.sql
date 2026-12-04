@@ -38,6 +38,8 @@ drop function if exists public.hostal_emp_mark_verification_pending(bigint,text,
 drop function if exists public.hostal_emp_resolve_verification(bigint,bigint,jsonb,text);
 drop function if exists public.hostal_emp_ver_state(bigint);
 drop function if exists public.hostal_emp_checkout_review(bigint,boolean,text,text);
+drop function if exists public.hostal_emp_record_historical_entry(bigint,text,text);
+drop function if exists public.hostal_emp_coverage();
 drop function if exists public.hostal_emp_incorporate_current(bigint,integer,text);
 drop function if exists public.hostal_emp_incorporation_scope(bigint);
 drop function if exists public.hostal_emp_resolve_company_change(bigint,text,text,text);

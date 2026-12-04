@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { Summary } from "@/lib/docs/exitControl";
+import { controlState, type Summary } from "@/lib/docs/exitControl";
 import DocControlList from "@/components/docs/DocControlList";
 
 // LB-EMP-02A — Presentación del bloque del dashboard (pura: recibe el resumen ya calculado; null = no se pudo calcular).
@@ -27,9 +27,11 @@ export default function DocExitControlView({ summary, checkedAt, refreshFailed }
         );
     }
     const { counts } = summary;
-    const clear = counts.total === 0;
+    const state = controlState(counts.total, summary.coverage);
+    const clear = state === "activo_sin_pendientes";
+    const cov = summary.coverage;
     return (
-        <section aria-label="Control documental de salidas" className={`mb-6 rounded-lg border p-4 ${clear ? "border-emerald-300 bg-emerald-50" : "border-slate-300 bg-white"}`}>
+        <section aria-label="Control documental de salidas" data-state={state} className={`mb-6 rounded-lg border p-4 ${clear ? "border-emerald-300 bg-emerald-50" : state === "sin_empresas" || state === "sin_reservas" ? "border-amber-300 bg-amber-50" : "border-slate-300 bg-white"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h2 className="font-semibold text-slate-900">Control documental de salidas</h2>
                 <div className="flex flex-wrap items-center gap-2 text-xs" aria-label="Cantidades">
@@ -43,9 +45,13 @@ export default function DocExitControlView({ summary, checkedAt, refreshFailed }
                     <Link href="/panel/documentos" className="underline text-slate-700">Ver todo</Link>
                 </div>
             </div>
-            {clear
-                ? <p className="text-sm text-emerald-900">Sin documentación de empresa pendiente en las salidas controladas.</p>
-                : <DocControlList summary={summary} limit={8} />}
+            <p className="mb-2 text-xs text-slate-700" data-testid="coverage" aria-label="Cobertura del control">
+                {cov ? <>Empresas con control: <b data-testid="cov-companies">{cov.companies_tracking}</b> · Reservas bajo seguimiento: <b data-testid="cov-open">{cov.reservations_open}</b> (de {cov.reservations_total} con condiciones registradas)</> : "Cobertura no disponible."}
+            </p>
+            {state === "sin_empresas" && <p className="text-sm font-medium text-amber-900" data-testid="state-msg">Control sin empresas configuradas: ninguna reserva está bajo seguimiento, por lo que «0 pendientes» NO significa que todo esté revisado. Configure las condiciones de las empresas en Documentos.</p>}
+            {state === "sin_reservas" && <p className="text-sm font-medium text-amber-900" data-testid="state-msg">Hay empresas con control activo, pero aún no hay reservas con condiciones registradas bajo seguimiento. Las reservas vigentes anteriores se incorporan de forma supervisada.</p>}
+            {state === "activo_sin_pendientes" && <p className="text-sm text-emerald-900" data-testid="state-msg">Control activo: {cov?.reservations_open ?? 0} reserva(s) bajo seguimiento, ninguna con documentación de empresa pendiente.</p>}
+            {counts.total > 0 && <DocControlList summary={summary} limit={8} />}
             <CheckedAt checkedAt={checkedAt} refreshFailed={refreshFailed} />
         </section>
     );

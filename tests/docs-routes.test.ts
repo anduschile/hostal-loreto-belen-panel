@@ -52,7 +52,7 @@ const load = async (path: string) => {
     return import(existsSync(fileURLToPath(ts)) ? ts.href : new URL(`../src/app/api/${path}/route.tsx`, import.meta.url).href);
 };
 
-const SUMMARY = { id: 7, code: "R7", status: "checked_in", check_in: "2026-12-01", check_out: "2026-12-03", company_id: 5, guest_id: 11, invoice_status: "pending", fulfillment_type: "INTERNAL",
+const SUMMARY = { id: 7, code: "R7", status: "checked_in", check_in: "2026-12-01", check_out: "2026-12-03", company_id: 5, guest_id: 11, adults: 1, children: 0, invoice_status: "pending", fulfillment_type: "INTERNAL",
     company_name_snapshot: "Empresa Ficticia", companions_json: [{ name: "Acompañante Ficticio", guest_id: 12 }, { name: "Sin id" }], hostal_rooms: { code: "101" }, hostal_guests: { full_name: "Titular Ficticio" }, hostal_companies: { name: "Empresa Ficticia" } };
 
 test("roles: housekeeping, inactivo y sin sesión no llegan a la base en NINGUNA ruta documental", async () => {
@@ -414,4 +414,60 @@ test("P26 /api/docs/control: housekeeping sin acceso; un fallo responde error (n
     try { const bad = await control.GET(); assert.equal(bad.status, 500); const j = await bad.json(); assert.equal(j.ok, false); assert.equal(j.summary, undefined, "no hay resumen: nada que parezca «0 pendientes»"); } finally { console.error = orig; }
     const saved = process.env.LB_EMP_DOC_CONTROL; process.env.LB_EMP_DOC_CONTROL = "0";
     try { reset(); as("recepcion"); assert.equal((await control.GET()).status, 404); assert.equal(rpcCalls().length, 0); } finally { process.env.LB_EMP_DOC_CONTROL = saved; }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Prompt 27: cierre de la revisión del PR #14 — rutas de check-out
+// ---------------------------------------------------------------------------------------------------------------------------
+test("P27 POST /api/reservations: crear DIRECTAMENTE en checked_out se rechaza sin ingreso histórico explícito; con motivo se registra con usuario", async () => {
+    const reservations = await load("reservations");
+    const form = { guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-11-01", check_out: "2026-11-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
+    for (const historical_entry of [undefined, {}, { reason: "corto" }, { reason: "x".repeat(301) }]) {
+        reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } };
+        const res = await reservations.POST(req("POST", { ...form, historical_entry }));
+        assert.equal(res.status, 409);
+        const j = await res.json();
+        assert.equal(j.code, "checkout_directo_no_permitido");
+        assert.equal(calls.filter((c) => c.kind === "insert" && c.name === "hostal_reservations").length, 0, "no se creó nada");
+        assert.equal(rpcCalls().length, 0);
+    }
+    reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, id: 99, room_id: 3 } };
+    const ok = await reservations.POST(req("POST", { ...form, historical_entry: { reason: "Estadía anterior al sistema, facturada en 2025" } }));
+    assert.equal(ok.status, 200);
+    const h = rpcCalls("hostal_emp_record_historical_entry");
+    assert.equal(h.length, 1);
+    assert.equal(h[0].args.p_reason, "Estadía anterior al sistema, facturada en 2025");
+    assert.match(h[0].args.p_actor, /\S/, "el usuario sale de la sesión");
+    // una reserva normal (no checked_out) no necesita nada
+    reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, id: 99, room_id: 3 } };
+    assert.equal((await reservations.POST(req("POST", { ...form, status: "confirmed" }))).status, 200);
+    assert.equal(rpcCalls().length, 0);
+    // bandera apagada: comportamiento anterior
+    const saved = process.env.LB_EMP_DOC_CONTROL; process.env.LB_EMP_DOC_CONTROL = "0";
+    try { reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, id: 99, room_id: 3 } }; assert.equal((await reservations.POST(req("POST", form))).status, 200); } finally { process.env.LB_EMP_DOC_CONTROL = saved; }
+});
+
+test("P27 PUT /api/reservations: cambiar titular, acompañantes u ocupantes Y registrar el check-out en la misma edición se rechaza; sin cambio de pasajeros se comprueba normal", async () => {
+    const reservations = await load("reservations");
+    const form = { id: 7, guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0, companions_json: [{ name: "Acompañante Ficticio", guest_id: 12 }, { name: "Sin id" }] };
+    const complete = { hostal_emp_checkout_review: { data: { result: "completo", missing: { tracked: true, commercial_missing: [], ceco_missing: false, tax_pending: true } }, error: null } };
+    const changes: Record<string, any> = {
+        titular: { guest_id: 15 }, ocupantes: { adults: 2 }, niños: { children: 1 },
+        acompañantes: { companions_json: [{ name: "Otro Ficticio", guest_id: 20 }] },
+    };
+    for (const [k, over] of Object.entries(changes)) {
+        reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; rpcData = complete;
+        const res = await reservations.PUT(req("PUT", { ...form, ...over, doc_review: { acknowledged: true, justification: "Observación suficiente aquí" } }), ctx());
+        assert.equal(res.status, 409, k);
+        assert.equal((await res.json()).code, "pasajeros_y_salida_simultaneos", k);
+        assert.equal(updates().length, 0, `${k}: no se guardó nada`);
+        assert.equal(rpcCalls().length, 0, `${k}: no se comprobó contra pasajeros que ya no son los efectivos`);
+    }
+    // mismos pasajeros (aunque el orden de acompañantes cambie) => comprobación normal
+    reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; rpcData = complete;
+    assert.equal((await reservations.PUT(req("PUT", { ...form, companions_json: [{ name: "Sin id" }, { name: "Acompañante Ficticio", guest_id: 12 }] }), ctx())).status, 200);
+    assert.equal(rpcCalls("hostal_emp_checkout_review").length, 1);
+    // cambiar pasajeros SIN check-out es posible (nunca se bloquea la edición)
+    reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } };
+    assert.equal((await reservations.PUT(req("PUT", { ...form, guest_id: 15, status: "checked_in" }), ctx())).status, 200);
 });

@@ -151,3 +151,77 @@ test("actualización periódica: una sola consulta en vuelo, conserva lo último
     assert.match(view, /Última comprobación satisfactoria/);
     assert.match(view, /No se pudo actualizar; se muestran los datos de la última comprobación/);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Prompt 27
+// ---------------------------------------------------------------------------------------------------------------------------
+import { controlState } from "../src/lib/docs/exitControl";
+import { guardCreateAsCheckedOut, passengersChange, recordHistoricalCreate } from "../src/lib/docs/checkoutGuard";
+import { getCoverage } from "../src/lib/docs/repository";
+import DocExitControlView from "../src/components/docs/DocExitControlView";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+
+test("P27 controlState: «0 pendientes» solo es «todo revisado» con empresas y reservas bajo seguimiento", () => {
+    assert.equal(controlState(0, null), "sin_empresas");
+    assert.equal(controlState(0, { companies_tracking: 0, reservations_open: 0, reservations_total: 0 }), "sin_empresas");
+    assert.equal(controlState(0, { companies_tracking: 2, reservations_open: 0, reservations_total: 0 }), "sin_reservas");
+    assert.equal(controlState(0, { companies_tracking: 2, reservations_open: 3, reservations_total: 5 }), "activo_sin_pendientes");
+    assert.equal(controlState(2, { companies_tracking: 2, reservations_open: 3, reservations_total: 5 }), "activo_con_pendientes");
+});
+
+test("P27 vista: cuatro estados distinguibles y el fallo técnico; sin empresas NO muestra «sin pendiente» verde", () => {
+    const html = (cov: any, rows: ControlRow[] = []) => renderToStaticMarkup(createElement(DocExitControlView, { summary: summarize(rows, NOW, "11:00", undefined, [], cov), checkedAt: NOW.toISOString() }));
+    const sin = html({ companies_tracking: 0, reservations_open: 0, reservations_total: 0 });
+    assert.match(sin, /data-state="sin_empresas"/); assert.match(sin, /NO significa que todo esté revisado/); assert.doesNotMatch(sin, /ninguna con documentación/);
+    const sinRes = html({ companies_tracking: 2, reservations_open: 0, reservations_total: 0 });
+    assert.match(sinRes, /data-state="sin_reservas"/); assert.doesNotMatch(sinRes, /ninguna con documentación/);
+    const ok = html({ companies_tracking: 2, reservations_open: 4, reservations_total: 6 });
+    assert.match(ok, /data-state="activo_sin_pendientes"/); assert.match(ok, /Control activo: 4 reserva\(s\) bajo seguimiento/);
+    assert.match(ok, /Empresas con control: <b data-testid="cov-companies">2/); assert.match(ok, /Reservas bajo seguimiento: <b data-testid="cov-open">4/);
+    const pend = html({ companies_tracking: 2, reservations_open: 4, reservations_total: 6 }, [row(1, TODAY, { commercial_missing: [["oc"]] })]);
+    assert.match(pend, /data-state="activo_con_pendientes"/); assert.match(pend, /Reservas afectadas: 1/);
+    const fallo = renderToStaticMarkup(createElement(DocExitControlView, { summary: null, checkedAt: null }));
+    assert.match(fallo, /No se pudo calcular/); assert.doesNotMatch(fallo, /data-state/);
+});
+
+test("P27 getCoverage lee la RPC y tolera un resultado vacío sin inventar cobertura", async () => {
+    const db: Db = { rpc: async () => ({ data: { companies_tracking: 3, reservations_open: 7, reservations_total: 9 }, error: null }) } as any;
+    assert.deepEqual(await getCoverage(db), { companies_tracking: 3, reservations_open: 7, reservations_total: 9 });
+    const empty: Db = { rpc: async () => ({ data: null, error: null }) } as any;
+    assert.deepEqual(await getCoverage(empty), { companies_tracking: 0, reservations_open: 0, reservations_total: 0 });
+    const bad: Db = { rpc: async () => ({ data: null, error: { message: "boom" } }) } as any;
+    await assert.rejects(() => getCoverage(bad), "un fallo técnico no se convierte en cobertura cero");
+});
+
+test("P27 passengersChange: titular, acompañantes y ocupantes; campos no enviados no cambian; el orden no importa", () => {
+    const prev = { guest_id: 1, adults: 2, children: 0, companions_json: [{ name: "A", guest_id: 2 }, { name: "B" }] };
+    assert.equal(passengersChange(prev, { ...prev }), false);
+    assert.equal(passengersChange(prev, { companions_json: [{ name: "b" }, { name: "A", guest_id: 2 }] }), false);
+    assert.equal(passengersChange(prev, {}), false);
+    assert.equal(passengersChange(prev, { guest_id: 9 }), true);
+    assert.equal(passengersChange(prev, { adults: 3 }), true);
+    assert.equal(passengersChange(prev, { children: 1 }), true);
+    assert.equal(passengersChange(prev, { companions_json: [{ name: "A", guest_id: 2 }] }), true);
+    assert.equal(passengersChange(null, { guest_id: 9 }), false);
+});
+
+test("P27 guardCreateAsCheckedOut: solo bloquea checked_out sin motivo válido; flag apagado no cambia nada", () => {
+    assert.equal(guardCreateAsCheckedOut({ status: "confirmed", historicalEntry: undefined, enabled: true }).ok, true);
+    assert.equal(guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: undefined, enabled: true }).ok, false);
+    assert.equal(guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: { reason: "  corto " }, enabled: true }).ok, false);
+    const ok = guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: { reason: "Estadía histórica de 2025" }, enabled: true });
+    assert.equal(ok.ok, true); assert.equal((ok as any).reason, "Estadía histórica de 2025");
+    assert.equal(guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: undefined, enabled: false }).ok, true);
+});
+
+test("P27 recordHistoricalCreate: si falla el registro queda verificación pendiente (no se bloquea ni se da por completo)", async () => {
+    const calls: string[] = [];
+    const okDb: Db = { rpc: async (fn: string) => { calls.push(fn); return { data: { result: "registrado" }, error: null }; } } as any;
+    assert.equal(await recordHistoricalCreate(5, "Estadía histórica 2025", async () => "u1", okDb), "registrado");
+    const calls2: string[] = [];
+    const failDb: Db = { rpc: async (fn: string) => { calls2.push(fn); return fn === "hostal_emp_record_historical_entry" ? { data: null, error: { message: "x" } } : { data: { result: "ok" }, error: null }; } } as any;
+    const orig = console.error; console.error = () => {};
+    try { assert.equal(await recordHistoricalCreate(5, "Estadía histórica 2025", async () => "u1", failDb), "pendiente"); } finally { console.error = orig; }
+    assert.equal(calls2.length, 2);
+});

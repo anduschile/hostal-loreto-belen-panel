@@ -13,7 +13,7 @@ import {
 } from "@/lib/validators/reservations";
 import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlapGuard";
 import { appendNote } from "@/lib/reservations/overlap";
-import { guardCheckout } from "@/lib/docs/checkoutGuard";
+import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
 
 export const dynamic = "force-dynamic";
@@ -86,7 +86,13 @@ export async function POST(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
+        // LB-EMP: una reserva NO puede nacer directamente en «checked_out» saltándose la comprobación documental; la estadía histórica legítima
+        // se ingresa con un motivo explícito (queda con usuario y fecha en el historial). No bloquea la salida ni mantiene habitaciones ocupadas.
+        const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry });
+        if ("body" in direct) return NextResponse.json(direct.body, { status: direct.status });
+
         const created = await createReservation(parsed);
+        const histVerification = "reason" in direct && direct.reason ? await recordHistoricalCreate(created.id, direct.reason as string, () => actorRef(auth.user)) : null;
 
         // --- TRIGGER PAGOS EXTERNOS ---
         if (parsed.fulfillment_type === 'EXTERNAL') {
@@ -99,7 +105,7 @@ export async function POST(req: Request) {
             );
         }
 
-        return NextResponse.json({ ok: true, data: created });
+        return NextResponse.json({ ok: true, data: created, ...(histVerification && histVerification !== "registrado" ? { doc_verification: histVerification } : {}) });
     } catch (e: any) {
         return NextResponse.json(
             { ok: false, error: e.message },
@@ -132,6 +138,8 @@ export async function PUT(req: Request) {
         const gate = await guardCheckout({
             reservationId: parsed.id, prevStatus: prev?.status, nextStatus: parsed.status,
             prevCompanyId: prev?.company_id, nextCompanyId: parsed.company_id,
+            prevPassengers: prev ? { guest_id: prev.guest_id, companions_json: prev.companions_json, adults: prev.adults, children: prev.children } : null,
+            nextPassengers: { guest_id: parsed.guest_id, companions_json: parsed.companions_json, adults: parsed.adults, children: parsed.children },
             review: body.doc_review, actor: () => actorRef(auth.user),
         });
         if ("body" in gate) return NextResponse.json(gate.body, { status: gate.status });

@@ -94,8 +94,18 @@ export function classify(row: ControlRow, now: Date, checkoutHHMM: string, tz: s
     return null; // salida lejana: todavía no corresponde avisar
 }
 
+export type CoverageInfo = { companies_tracking: number; reservations_open: number; reservations_total: number };
+/** Estado del control para la vista: «sin_empresas» y «sin_reservas» NO significan «todo revisado». */
+export type ControlState = "sin_empresas" | "sin_reservas" | "activo_con_pendientes" | "activo_sin_pendientes";
+export function controlState(total: number, cov: CoverageInfo | null | undefined): ControlState {
+    if (!cov || cov.companies_tracking === 0) return "sin_empresas";
+    if (total > 0) return "activo_con_pendientes";
+    return cov.reservations_total === 0 ? "sin_reservas" : "activo_sin_pendientes";
+}
+
 export type Summary = {
     today: string;
+    coverage: CoverageInfo | null;
     /** `total` = reservas DISTINTAS afectadas (una reserva con varias clases de pendiente cuenta una sola vez).
      *  Las clases (comercial, ceco, revision_empresa, facturacion, verificacion) se solapan entre sí: no se suman. */
     counts: { urgentes: number; proximas: number; retiradas: number; verificacion: number; total: number;
@@ -109,7 +119,7 @@ export type Summary = {
 
 const ORDER = (a: Classified, b: Classified) => a.exit_at.localeCompare(b.exit_at) || a.reservation_id - b.reservation_id;
 
-export function summarize(rows: ControlRow[], now: Date, checkoutHHMM: string, tz: string = HOSTAL_TZ, pending: PendingVerification[] = []): Summary {
+export function summarize(rows: ControlRow[], now: Date, checkoutHHMM: string, tz: string = HOSTAL_TZ, pending: PendingVerification[] = [], coverage: CoverageInfo | null = null): Summary {
     const docRows = rows.filter(hasDocIssue);
     const list = docRows.map((r) => classify(r, now, checkoutHHMM, tz)).filter((x): x is Classified => x !== null);
     const billing = rows.filter(isBillingPending).sort((a, b) => a.check_out.localeCompare(b.check_out) || a.reservation_id - b.reservation_id);
@@ -119,6 +129,7 @@ export function summarize(rows: ControlRow[], now: Date, checkoutHHMM: string, t
     const counts = { retirado: by("retirado").length, atrasada: by("atrasada").length, hoy: by("hoy").length, prioritario: by("prioritario").length, preventivo: by("preventivo").length };
     return {
         today: localDay(now, tz),
+        coverage,
         counts: { ...counts, urgentes: counts.atrasada + counts.hoy, proximas: counts.prioritario + counts.preventivo, retiradas: counts.retirado, verificacion: pending.length, total: distinct.size,
                    comercial: list.filter((x) => x.commercial_missing.length > 0).length, ceco: list.filter((x) => x.ceco_missing).length,
                    revision_empresa: list.filter((x) => x.company_review).length, facturacion: billing.length },
