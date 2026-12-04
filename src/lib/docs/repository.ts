@@ -22,6 +22,7 @@ const RPC_ERRORS: Record<string, [number, string]> = {
     FECHA_INVALIDA: [400, "La fecha del documento es inválida."],
     PROCEDENCIA_INVALIDA: [400, "La procedencia no corresponde al tipo de documento."],
     PASAJERO_NO_PERTENECE: [400, "El pasajero no pertenece a esta reserva."],
+    HISTORICO_NO_APLICA: [409, "El ingreso histórico solo admite estadías cuya salida es anterior a hoy (hora de Magallanes); use el check-out normal."],
     MOTIVO_INVALIDO: [400, "El motivo es obligatorio y debe ser suficiente."],
     TERMINOS_INVALIDOS: [400, "Las condiciones enviadas no son válidas."],
     GRUPOS_INVALIDOS: [400, "Los grupos de documentos requeridos no son válidos."],

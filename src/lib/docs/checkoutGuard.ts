@@ -5,7 +5,8 @@
 //    «verificación pendiente» que el dashboard muestra hasta que pueda comprobarse. Si ni siquiera eso se puede guardar,
 //    la respuesta lo informa (`verification: "no_registrada"`) y queda en el registro del servidor.
 import { checkoutReview, listRefs, markVerificationPending, recordHistoricalEntry, type Db, type DocRef, type Missing } from "./repository";
-import { docControlEnabled } from "./config";
+import { docControlEnabled, HOSTAL_TZ } from "./config";
+import { isFinishedStatus, localDay } from "./exitControl";
 import { docReviewSchema } from "@/lib/validators/docs";
 
 export type DocPendingBody = { ok: false; error: "documentacion_pendiente"; message: string; missing: Missing; registered: DocRef[] };
@@ -24,7 +25,9 @@ export const COMPANY_AND_CHECKOUT_MESSAGE =
 export const PASSENGERS_AND_CHECKOUT_MESSAGE =
     "No se puede cambiar el titular, los acompañantes o la cantidad de ocupantes y registrar el check-out en la misma edición: el CECO y los documentos se comprueban contra los pasajeros vigentes. Guarde primero el cambio de pasajeros y luego registre el check-out.";
 export const DIRECT_CHECKOUT_CREATE_MESSAGE =
-    "No se puede crear una reserva directamente en estado «checked_out»: omitiría la comprobación documental. Créela como confirmada o en casa y registre el check-out, o ingrésela como estadía histórica indicando el motivo (historical_entry.reason, mínimo 10 caracteres), que queda registrado con usuario y fecha.";
+    "Para ingresar una estadía ya finalizada indique el motivo del ingreso histórico (10 a 300 caracteres): queda registrado con su usuario y fecha. Si el pasajero se retira hoy, cree la reserva y registre el check-out normal.";
+export const HISTORICAL_DATE_MESSAGE =
+    "El ingreso histórico solo admite estadías cuya salida es anterior a hoy (hora de Magallanes). Para una salida de hoy o futura cree la reserva y registre el check-out normal.";
 
 /** Ocupantes y pasajeros efectivos de una operación (lo que la comprobación documental evalúa). */
 export type PassengerState = { guest_id?: number | null; companions_json?: unknown; adults?: number | null; children?: number | null };
@@ -43,13 +46,17 @@ export function passengersChange(prev: PassengerState | null | undefined, next: 
     return false;
 }
 
-/** Crear una reserva DIRECTAMENTE en checked_out saltaría la comprobación: exige el ingreso histórico explícito (motivo, usuario y fecha en el historial). */
-export function guardCreateAsCheckedOut(args: { status: string | null | undefined; historicalEntry: unknown; enabled?: boolean }):
-    { ok: true; reason?: string } | { ok: false; status: 409; body: { ok: false; error: string; code: "checkout_directo_no_permitido"; message: string } } {
+/** Crear una reserva DIRECTAMENTE en checked_out saltaría la comprobación: exige el ingreso histórico explícito (motivo, usuario y fecha en el historial)
+ *  y SOLO para estadías cuya salida es anterior a hoy en Magallanes; las salidas de hoy o futuras usan el check-out normal. */
+export function guardCreateAsCheckedOut(args: { status: string | null | undefined; historicalEntry: unknown; checkOut?: string | null; now?: Date; enabled?: boolean }):
+    { ok: true; reason?: string } | { ok: false; status: 409; body: { ok: false; error: string; code: "checkout_directo_no_permitido" | "historico_fecha_invalida"; message: string } } {
     if (!(args.enabled ?? docControlEnabled()) || args.status !== "checked_out") return { ok: true };
     const reason = typeof (args.historicalEntry as any)?.reason === "string" ? (args.historicalEntry as any).reason.trim() : "";
-    if (reason.length >= 10 && reason.length <= 300) return { ok: true, reason };
-    return { ok: false, status: 409, body: { ok: false, error: DIRECT_CHECKOUT_CREATE_MESSAGE, code: "checkout_directo_no_permitido", message: DIRECT_CHECKOUT_CREATE_MESSAGE } };
+    if (reason.length < 10 || reason.length > 300) return { ok: false, status: 409, body: { ok: false, error: DIRECT_CHECKOUT_CREATE_MESSAGE, code: "checkout_directo_no_permitido", message: DIRECT_CHECKOUT_CREATE_MESSAGE } };
+    const out = String(args.checkOut ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(out) || out >= localDay(args.now ?? new Date(), HOSTAL_TZ))
+        return { ok: false, status: 409, body: { ok: false, error: HISTORICAL_DATE_MESSAGE, code: "historico_fecha_invalida", message: HISTORICAL_DATE_MESSAGE } };
+    return { ok: true, reason };
 }
 /** Tras crear la estadía histórica: deja el ingreso en el historial. Si no puede (fallo técnico) queda verificación pendiente; nunca bloquea ni da por completo. */
 export async function recordHistoricalCreate(reservationId: number, reason: string, actor: () => Promise<string>, db?: Db): Promise<"registrado" | "pendiente" | "no_registrada"> {
@@ -67,7 +74,7 @@ export async function recordHistoricalCreate(reservationId: number, reason: stri
 
 /** ¿Este cambio de estado es un check-out nuevo? */
 export function isNewCheckout(prevStatus: string | null | undefined, nextStatus: string | null | undefined): boolean {
-    return nextStatus === "checked_out" && prevStatus !== "checked_out";
+    return nextStatus === "checked_out" && !isFinishedStatus(prevStatus);
 }
 
 export async function guardCheckout(args: {

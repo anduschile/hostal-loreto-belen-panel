@@ -536,7 +536,7 @@ select lb_assert(not public.hostal_emp_has_missing(pg_temp.miss('rW3')) and (sel
 select lb_assert(public.hostal_emp_add_doc_ref(lb_get('rW3'), 'oc', 'oc-igual-9', current_date, null, null, null, 'tester')->>'result' = 'duplicada', 'repetirla dentro de la misma empresa sigue siendo duplicado');
 
 -- ---- 3. Ingreso histórico explícito y trazable -------------------------------------------------------------------------------------
-select lb_set('rH1', pg_temp.res('P27-H1', 'Emp B con OC', 'checked_out', 1460, 1462, 'P27-7', 'FICT-001'));
+select lb_set('rH1', pg_temp.res('P27-H1', 'Emp B con OC', 'checked_out', -1470, -1468, 'P27-7', 'FICT-001'));
 select lb_assert(public.lb_err(format($$select public.hostal_emp_record_historical_entry(%s,'corto','x')$$, lb_get('rH1'))) like '22023:MOTIVO_INVALIDO%', 'el ingreso histórico exige motivo');
 select lb_assert(public.hostal_emp_record_historical_entry(lb_get('rH1'), 'Estadía real anterior al sistema, ingresada al regularizar', 'recep')->>'result' = 'registrado', 'el ingreso histórico se registra');
 select lb_assert((select actor_ref = 'recep' and detail->>'reason' like 'Estadía real%' from public.hostal_emp_events where reservation_id = lb_get('rH1') and event = 'historical_entry'), 'con usuario y motivo en el historial');
@@ -546,6 +546,24 @@ select lb_assert((select count(*) from public.hostal_emp_doc_control(current_dat
 select lb_assert((public.hostal_emp_coverage()->>'companies_tracking')::int = (select count(*) from public.hostal_company_terms where doc_tracking), 'cobertura: empresas con seguimiento');
 select lb_assert((public.hostal_emp_coverage()->>'reservations_open')::int = (select count(*) from public.hostal_reservation_doc_terms t join public.hostal_reservations x on x.id = t.reservation_id where t.tracking and x.status in ('confirmed','checked_in') and coalesce(x.fulfillment_type,'INTERNAL') = 'INTERNAL'), 'cobertura: reservas vigentes bajo seguimiento');
 select lb_assert((public.hostal_emp_coverage()->>'reservations_total')::int >= (public.hostal_emp_coverage()->>'reservations_open')::int, 'cobertura: el total incluye las finalizadas');
+-- ===== PROMPT 29: ingreso histórico solo con salida anterior a hoy; equivalencia heredada «salida»; «reservada»/«confirmada» no se asumen =====
+insert into public.hostal_rooms (code, name, room_type, status, capacity_adults, capacity_children, sort_order)
+  select 'P29-' || g, 'Hab P29-' || g, 'doble', 'disponible', 2, 1, 970 from generate_series(1, 6) g;
+select lb_set('rHf', pg_temp.res('P29-HF', 'Emp B con OC', 'checked_out', 3, 5, 'P29-1', 'FICT-001'));
+select lb_set('rHh', pg_temp.res('P29-HH', 'Emp B con OC', 'checked_out', -2, 0, 'P29-2', 'FICT-001'));
+select lb_set('rHp', pg_temp.res('P29-HP', 'Emp B con OC', 'checked_out', -3, -1, 'P29-3', 'FICT-001'));
+select lb_assert(public.lb_err(format($$select public.hostal_emp_record_historical_entry(%s,'Estadía futura que no es histórica','x')$$, lb_get('rHf'))) like '22023:HISTORICO_NO_APLICA%', 'ingreso histórico: una salida futura se rechaza (use el check-out normal)');
+select lb_assert(public.lb_err(format($$select public.hostal_emp_record_historical_entry(%s,'Se retira hoy: debe usar el check-out','x')$$, lb_get('rHh'))) like '22023:HISTORICO_NO_APLICA%', 'ingreso histórico: una salida de hoy se rechaza');
+select lb_assert(public.hostal_emp_record_historical_entry(lb_get('rHp'), 'Salió ayer; se regulariza el ingreso', 'recep')->>'result' = 'registrado', 'ingreso histórico: salida anterior a hoy se registra');
+select lb_assert((select count(*) from public.hostal_emp_events where reservation_id in (lb_get('rHf'), lb_get('rHh')) and event = 'historical_entry') = 0, 'los rechazados no dejan evento');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2) where code = 'P29-HP') = 1, 'el ingreso histórico mantiene la alerta documental pendiente (retirada sin regularizar)');
+-- «salida» = checked_out (respaldado por overlap.ts y hostal_free_rooms); «reservada»/«confirmada» NO son servicio efectivo para el control
+select lb_assert(public.hostal_emp_is_service('salida', 'INTERNAL') and not public.hostal_emp_is_service('reservada', 'INTERNAL') and not public.hostal_emp_is_service('confirmada', 'INTERNAL') and not public.hostal_emp_is_service('pending', 'INTERNAL'), 'equivalencias: salida sí; reservada, confirmada y pending no');
+select lb_set('rS1', pg_temp.res('P29-S1', 'Emp B con OC', 'salida', -5, -3, 'P29-4', 'FICT-001'));
+select lb_set('rR1', pg_temp.res('P29-R1', 'Emp B con OC', 'reservada', -5, -3, 'P29-5', 'FICT-001'));
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2) where code = 'P29-S1') = 1, '«salida» con documentos pendientes aparece como retirada');
+select lb_assert((select count(*) from public.hostal_emp_doc_control(current_date + 2) where code = 'P29-R1') = 0, '«reservada» no aparece en el control');
+
 set role authenticated;
 select lb_assert(public.lb_err($$select public.hostal_emp_coverage()$$) like '42501:%', 'authenticated no consulta la cobertura');
 select lb_assert(public.lb_err($$select public.hostal_emp_record_historical_entry(1,'motivo suficiente','x')$$) like '42501:%', 'authenticated no registra ingresos históricos');

@@ -421,7 +421,7 @@ test("P26 /api/docs/control: housekeeping sin acceso; un fallo responde error (n
 // ---------------------------------------------------------------------------------------------------------------------------
 test("P27 POST /api/reservations: crear DIRECTAMENTE en checked_out se rechaza sin ingreso histórico explícito; con motivo se registra con usuario", async () => {
     const reservations = await load("reservations");
-    const form = { guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-11-01", check_out: "2026-11-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
+    const form = { guest_id: 11, room_id: 3, company_id: 5, check_in: "2020-11-01", check_out: "2020-11-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
     for (const historical_entry of [undefined, {}, { reason: "corto" }, { reason: "x".repeat(301) }]) {
         reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } };
         const res = await reservations.POST(req("POST", { ...form, historical_entry }));
@@ -438,6 +438,16 @@ test("P27 POST /api/reservations: crear DIRECTAMENTE en checked_out se rechaza s
     assert.equal(h.length, 1);
     assert.equal(h[0].args.p_reason, "Estadía anterior al sistema, facturada en 2025");
     assert.match(h[0].args.p_actor, /\S/, "el usuario sale de la sesión");
+    // P29: solo salidas anteriores a hoy (Magallanes): hoy y futuras se rechazan aunque haya motivo válido
+    const dayOf = (off: number) => new Date(Date.now() + off * 86_400_000).toISOString().slice(0, 10);
+    for (const out of [dayOf(0), dayOf(1), dayOf(30)]) {
+        reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, id: 99, room_id: 3 } };
+        const bad = await reservations.POST(req("POST", { ...form, check_in: "2020-11-01", check_out: out, historical_entry: { reason: "Estadía anterior al sistema, regularizada" } }));
+        assert.equal(bad.status, 409, out);
+        assert.equal((await bad.json()).code, "historico_fecha_invalida", out);
+        assert.equal(calls.filter((c) => c.kind === "insert" && c.name === "hostal_reservations").length, 0, "no se creó nada");
+        assert.equal(rpcCalls("hostal_emp_record_historical_entry").length, 0);
+    }
     // una reserva normal (no checked_out) no necesita nada
     reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, id: 99, room_id: 3 } };
     assert.equal((await reservations.POST(req("POST", { ...form, status: "confirmed" }))).status, 200);

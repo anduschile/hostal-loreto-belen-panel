@@ -88,7 +88,7 @@ export async function POST(req: Request) {
 
         // LB-EMP: una reserva NO puede nacer directamente en «checked_out» saltándose la comprobación documental; la estadía histórica legítima
         // se ingresa con un motivo explícito (queda con usuario y fecha en el historial). No bloquea la salida ni mantiene habitaciones ocupadas.
-        const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry });
+        const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry, checkOut: parsed.check_out });
         if ("body" in direct) return NextResponse.json(direct.body, { status: direct.status });
 
         const created = await createReservation(parsed);

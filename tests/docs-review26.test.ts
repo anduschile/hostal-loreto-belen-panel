@@ -155,8 +155,8 @@ test("actualización periódica: una sola consulta en vuelo, conserva lo último
 // ---------------------------------------------------------------------------------------------------------------------------
 // Prompt 27
 // ---------------------------------------------------------------------------------------------------------------------------
-import { controlState } from "../src/lib/docs/exitControl";
-import { guardCreateAsCheckedOut, passengersChange, recordHistoricalCreate } from "../src/lib/docs/checkoutGuard";
+import { controlState, isFinishedStatus } from "../src/lib/docs/exitControl";
+import { guardCreateAsCheckedOut, isNewCheckout, passengersChange, recordHistoricalCreate } from "../src/lib/docs/checkoutGuard";
 import { getCoverage } from "../src/lib/docs/repository";
 import DocExitControlView from "../src/components/docs/DocExitControlView";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -210,7 +210,7 @@ test("P27 guardCreateAsCheckedOut: solo bloquea checked_out sin motivo válido; 
     assert.equal(guardCreateAsCheckedOut({ status: "confirmed", historicalEntry: undefined, enabled: true }).ok, true);
     assert.equal(guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: undefined, enabled: true }).ok, false);
     assert.equal(guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: { reason: "  corto " }, enabled: true }).ok, false);
-    const ok = guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: { reason: "Estadía histórica de 2025" }, enabled: true });
+    const ok = guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: { reason: "Estadía histórica de 2025" }, checkOut: "2020-01-01", enabled: true });
     assert.equal(ok.ok, true); assert.equal((ok as any).reason, "Estadía histórica de 2025");
     assert.equal(guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: undefined, enabled: false }).ok, true);
 });
@@ -224,4 +224,42 @@ test("P27 recordHistoricalCreate: si falla el registro queda verificación pendi
     const orig = console.error; console.error = () => {};
     try { assert.equal(await recordHistoricalCreate(5, "Estadía histórica 2025", async () => "u1", failDb), "pendiente"); } finally { console.error = orig; }
     assert.equal(calls2.length, 2);
+});
+
+test("P29 ingreso histórico: exige motivo de 10 a 300 caracteres y salida ANTERIOR a hoy en Magallanes (no hoy ni futura)", () => {
+    const now = new Date("2026-12-03T14:00:00Z");   // 11:00 en Punta Arenas
+    const g = (over: any) => guardCreateAsCheckedOut({ status: "checked_out", historicalEntry: { reason: "Estadía anterior al sistema, regularizada" }, checkOut: "2026-12-02", now, enabled: true, ...over }) as any;
+    assert.equal(g({}).ok, true); assert.equal(g({}).reason, "Estadía anterior al sistema, regularizada");
+    assert.equal(g({ checkOut: "2026-12-03" }).body.code, "historico_fecha_invalida", "hoy: check-out normal");
+    assert.equal(g({ checkOut: "2026-12-10" }).body.code, "historico_fecha_invalida");
+    assert.equal(g({ checkOut: undefined }).body.code, "historico_fecha_invalida");
+    assert.equal(g({ historicalEntry: { reason: "corto" } }).body.code, "checkout_directo_no_permitido");
+    assert.equal(g({ historicalEntry: { reason: "x".repeat(301) } }).body.code, "checkout_directo_no_permitido");
+    assert.equal(g({ historicalEntry: undefined }).body.code, "checkout_directo_no_permitido");
+    // madrugada UTC del 4-dic todavía es 3-dic en Magallanes (UTC-3): la salida del 3 sigue siendo «hoy»
+    assert.equal(g({ now: new Date("2026-12-04T01:30:00Z"), checkOut: "2026-12-03" }).body.code, "historico_fecha_invalida");
+    assert.equal(g({ now: new Date("2026-12-04T03:30:00Z"), checkOut: "2026-12-03" }).ok, true);
+    assert.equal(g({ enabled: false, historicalEntry: undefined, checkOut: "2030-01-01" }).ok, true, "bandera apagada: comportamiento anterior");
+    assert.equal(g({ status: "confirmed", historicalEntry: undefined, checkOut: "2030-01-01" }).ok, true);
+});
+
+test("P29 estados heredados: «salida» = checked_out (respaldado por el sistema); «reservada», «confirmada» y pending NO se asumen", () => {
+    assert.equal(isFinishedStatus("checked_out"), true); assert.equal(isFinishedStatus("salida"), true);
+    for (const s of ["reservada", "confirmada", "pending", "confirmed", "checked_in", "cancelada", null, undefined]) assert.equal(isFinishedStatus(s as any), false, String(s));
+    assert.equal(isBillingPending(row(1, TODAY, { status: "salida" })), true);
+    assert.equal(isBillingPending(row(1, TODAY, { status: "reservada" })), false);
+    const s = summarize([row(1, addDays(TODAY, -3), { status: "salida", commercial_missing: [["oc"]] })], NOW, "11:00");
+    assert.equal(s.retiradas.length, 1, "una estadía «salida» con pendientes figura como retirada");
+    assert.equal(isNewCheckout("salida", "checked_out"), false, "pasar de «salida» a checked_out no es un check-out nuevo");
+    assert.equal(isNewCheckout("checked_in", "checked_out"), true);
+});
+
+test("P29 formulario: el motivo histórico solo aparece cuando el servidor lo exige, solo al crear, y se envía como historical_entry.reason", () => {
+    const f = readFileSync(fileURLToPath(new URL("../src/components/reservations/ReservationFormModal.tsx", import.meta.url)), "utf8");
+    assert.match(f, /setHistoricalNeeded\(true\)/);
+    assert.match(f, /data\?\.code === "checkout_directo_no_permitido"/);
+    assert.match(f, /!reservationToEdit && formStatus === "checked_out" && historicalReason\.trim\(\) \? \{ historical_entry: \{ reason: historicalReason\.trim\(\) \} \}/);
+    assert.match(f, /!reservationToEdit && historicalNeeded && formStatus === "checked_out"/);
+    assert.match(f, /maxLength=\{300\}/);
+    assert.match(f, /10 a 300 caracteres/);
 });

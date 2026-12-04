@@ -114,10 +114,10 @@ Archivo: `docs/lb-emp/migraciones/E01_empresas_control_documental.sql` (+ `E01_r
 
 | Suite | Resultado |
 |---|---|
-| `npm test` (rama independiente) | **346/346** (277 de la base `origin/master` + 69 nuevas) |
-| BD aislada `tests/db/run-emp.mjs` | **359/359** (Prompt 27: +26; detalle anterior: 333) (compat. A, B y B reaplicada: 21 c/u; `51_emp_documental.sql`: 228; concurrencia: 2 + 2; código real con la bandera encendida contra E01: 15; rollback: negativa con datos + ejecución confirmada; compat. A tras rollback: 21) |
+| `npm test` (rama independiente) | **349/349** (277 de la base `origin/master` + 72 nuevas) |
+| BD aislada `tests/db/run-emp.mjs` | **367/367** (Prompt 27: +26, Prompt 29: +8; detalle anterior: 333) (compat. A, B y B reaplicada: 21 c/u; `51_emp_documental.sql`: 228; concurrencia: 2 + 2; código real con la bandera encendida contra E01: 15; rollback: negativa con datos + ejecución confirmada; compat. A tras rollback: 21) |
 | SEG-03B `run-seg03b.mjs` | **172/172** (sin cambios) |
-| Composición con LB-COT-02 (comprobación única, no incluida en esta rama) | **657/657**: suite completa de la rama de cotizaciones (01+02+03) con esta E01 y esta `51` aplicadas encima |
+| Composición con LB-COT-02 (comprobación única, no incluida en esta rama) | **665/665**: suite completa de la rama de cotizaciones (01+02+03) con esta E01 y esta `51` aplicadas encima |
 | `next build` | correcto (aparece `/panel/documentos`) |
 | `tsc --noEmit` | **10 errores, todos históricos** (los mismos que `origin/master`; ninguno nuevo) |
 | `npm audit` / `npm audit --omit=dev` | **0 vulnerabilidades** |
@@ -261,3 +261,27 @@ Sin ampliar el alcance ni la arquitectura. Todo sigue detrás de `LB_EMP_DOC_CON
 
 ### 14.5 Validación (datos ficticios; PostgreSQL aislado)
 `npm test` **346/346** · BD propia **359/359** · composición con LB-COT-02 **657/657** · SEG-03B **172/172** · build correcto · `tsc` **10** históricos · `npm audit` y `npm audit --omit=dev`: 0 vulnerabilidades · `git diff --check` limpio. Capturas: carpeta de entrega `_entrega_prompt27/capturas` (fuera del repositorio).
+
+## 15. Bloqueos finales de activación (Prompt 29)
+
+Sin ampliar el alcance. E01 sigue sin aplicarse en producción y la bandera sigue apagada.
+
+### 15.1 Ingreso histórico desde la interfaz
+- **Formulario de reservas:** al crear una reserva en «Check-out» con el control documental habilitado, el servidor responde 409 `checkout_directo_no_permitido` y el formulario muestra el campo **«Motivo del ingreso histórico»** (obligatorio, 10 a 300 caracteres, con contador). El motivo se envía como `historical_entry.reason`. Con la bandera apagada el servidor nunca lo exige y el formulario no cambia. Solo aparece al crear (no al editar).
+- **Servidor:** además del motivo, la **fecha de salida debe ser anterior a hoy en America/Punta_Arenas**; una salida de hoy o futura se rechaza con 409 `historico_fecha_invalida` (para quien se retira hoy se mantiene el check-out normal con su comprobación documental). El responsable es el usuario autenticado (de la sesión). La RPC `hostal_emp_record_historical_entry` repite la validación de fecha como respaldo (`HISTORICO_NO_APLICA`).
+- Se conserva el evento `historical_entry` y la alerta documental pendiente de la estadía; si el registro del evento falla queda «verificación pendiente».
+
+### 15.2 Estados heredados (consulta agregada de solo lectura a producción, 03/12/2026, por fechas de estadía)
+- **Equivalencia respaldada:** `salida` = `checked_out` (`IGNORED_STATUSES` de `overlap.ts` y `hostal_free_rooms` la tratan igual: estadía terminada que no ocupa habitación). E01 la incorpora: `hostal_emp_is_service`, facturación pendiente, retiradas y verificación pendiente; en TypeScript `isFinishedStatus`. Pasar de `salida` a `checked_out` no cuenta como check-out nuevo.
+- **No se asume:** `reservada` y `confirmada` no son interpretadas por ningún módulo (solo se sabe que ocupan habitación); `pending` (web) sigue excluido; `cancelada` ya se excluía.
+- **Hallazgos (producción):** las 474 `reservada`, 81 `confirmada` y 43 `salida` están **todas finalizadas** (salidas: ago-2025, sep-nov-2025 y hasta feb-2026): ninguna vigente, próxima ni futura. Corporativas: 415 + 79 + 41. No hay ninguna estadía corporativa vigente o futura con estado heredado, así que no hay impacto operativo ni se normalizó ningún dato.
+- **Hallazgo adicional (decisión pendiente, sin cambios):** las únicas estadías corporativas **en casa hoy** (20, 18 con salida en 48 h) tienen estado `pending` de origen web, no `confirmed`/`checked_in`; con E01 activado quedarían fuera del control hasta que recepción actualice su estado. No se incluyeron `pending` por no haber respaldo funcional.
+
+### 15.3 Entorno integral de pruebas
+Ver `docs/lb-emp/entorno-pruebas/ENTORNO_PRUEBAS_INTEGRAL.md` (comparación Docker local / proyecto Free independiente, pasos, semilla ficticia y script de usuarios). Pendiente de que el usuario habilite uno de los dos caminos.
+
+### 15.4 Verificación posterior de E01
+`docs/lb-emp/migraciones/E01_verificacion_posterior.sql`: 37 comprobaciones de **solo lectura** (6 tablas, RLS, privilegios, 26 funciones y su ejecución, 3 triggers, huellas md5 de las estructuras existentes contra la línea base de producción, estado inicial vacío, cobertura 0/0/0, SEG-03B). Probada en base aislada.
+
+### 15.5 Validación
+`npm test` **349/349** · BD propia **367/367** · composición con LB-COT-02 **665/665** · SEG-03B **172/172** · build correcto · `tsc` 10 históricos · `npm audit` y `--omit=dev`: 0.

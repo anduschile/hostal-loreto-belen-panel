@@ -157,8 +157,10 @@ revoke insert, update, delete, truncate on table public.hostal_company_terms, pu
 -- 6. Funciones internas
 -- ---------------------------------------------------------------------------------------------------------------------------
 -- ¿Una reserva es un servicio efectivo del hostal? (excluye cancelaciones, rechazos, bloqueos, pendientes y derivaciones externas)
+-- Equivalencia heredada RESPALDADA por el sistema existente: «salida» = checked_out (overlap.ts y hostal_free_rooms las tratan igual: estadía terminada que no ocupa habitación).
+-- «reservada» y «confirmada» NO se asumen equivalentes a confirmed (ningún módulo los interpreta); en producción todas sus estadías ya terminaron y no se normalizan datos.
 create or replace function public.hostal_emp_is_service(p_status text, p_fulfillment text) returns boolean
-language sql immutable as $$ select p_status in ('confirmed','checked_in','checked_out') and coalesce(p_fulfillment,'INTERNAL') = 'INTERNAL' $$;
+language sql immutable as $$ select p_status in ('confirmed','checked_in','checked_out','salida') and coalesce(p_fulfillment,'INTERNAL') = 'INTERNAL' $$;
 
 -- Valida y normaliza grupos: array de arrays de tipos permitidos, sin repetir, máx. 5 grupos de 5.
 create or replace function public.hostal_emp_clean_groups(p_groups jsonb) returns jsonb
@@ -557,6 +559,8 @@ begin
   select * into r from public.hostal_reservations where id = p_reservation_id;
   if not found then raise exception 'RESERVA_NO_EXISTE' using errcode = 'P0002'; end if;
   if char_length(v_reason) < 10 or char_length(v_reason) > 300 then raise exception 'MOTIVO_INVALIDO' using errcode = '22023'; end if;
+  -- Respaldo de la validación del servidor: solo estadías cuya salida es ANTERIOR a hoy (hora de Magallanes). Salidas de hoy o futuras usan el check-out normal.
+  if r.check_out >= (now() at time zone 'America/Punta_Arenas')::date then raise exception 'HISTORICO_NO_APLICA' using errcode = '22023'; end if;
   insert into public.hostal_emp_events (reservation_id, company_id, event, actor_ref, detail)
   values (p_reservation_id, r.company_id, 'historical_entry', p_actor, jsonb_build_object('reason', v_reason, 'status', r.status, 'check_in', r.check_in, 'check_out', r.check_out));
   return jsonb_build_object('result', 'registrado');
@@ -591,7 +595,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   cross join lateral (select public.hostal_emp_missing(x.id) m) mm
   where t.tracking and public.hostal_emp_is_service(x.status, x.fulfillment_type)
     and ((x.check_out <= p_horizon and public.hostal_emp_has_missing(mm.m))                       -- documentación pendiente (comercial, CECO o cambio de empresa)
-      or (x.status = 'checked_out' and (mm.m->>'tax_pending')::boolean))                          -- facturación pendiente de una estadía finalizada (seguimiento administrativo independiente)
+      or (x.status in ('checked_out','salida') and (mm.m->>'tax_pending')::boolean))                          -- facturación pendiente de una estadía finalizada (seguimiento administrativo independiente)
   order by x.check_out, x.id
   limit greatest(least(coalesce(p_limit, 1000), 5000), 1) offset greatest(coalesce(p_offset, 0), 0)
 $$;
@@ -660,7 +664,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
   left join public.hostal_rooms rm on rm.id = x.room_id
   left join public.hostal_companies c on c.id = x.company_id
   left join public.hostal_guests g on g.id = x.guest_id
-  where e.event = 'verificacion_pendiente' and x.status = 'checked_out'
+  where e.event = 'verificacion_pendiente' and x.status in ('checked_out','salida')
   order by e.created_at, x.id
   limit greatest(least(coalesce(p_limit, 1000), 5000), 1) offset greatest(coalesce(p_offset, 0), 0)
 $$;

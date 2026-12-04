@@ -351,7 +351,7 @@ export default function ReservationFormModal({
             }
             setFormCheckIn(r.check_in);
             setFormCheckOut(r.check_out);
-            setFormStatus(r.status);
+            setFormStatus(r.status); setHistoricalNeeded(false); setHistoricalReason("");
             setFormTotalPrice(String(r.total_price));
 
             if (r.companions_json && Array.isArray(r.companions_json)) {
@@ -419,7 +419,7 @@ export default function ReservationFormModal({
             setFormGuestEmail("");
             setFormCompanyId("");
             setCompanySearch("");
-            setFormStatus("pending");
+            setFormStatus("pending"); setHistoricalNeeded(false); setHistoricalReason("");
             setFormTotalPrice("");
             setFormNotes("");
             setFormAdults(1);
@@ -589,6 +589,10 @@ export default function ReservationFormModal({
     // Returns { ok: boolean, reservationId?: number, error?: string }
     // LB-EMP-02A: revisión documental del check-out (el servidor responde 409 «documentacion_pendiente» si faltan documentos).
     const [docPending, setDocPending] = useState<CheckoutDocInfo | null>(null);
+    // LB-EMP: ingreso histórico (estadía ya finalizada creada directamente en «Check-out»). El campo aparece cuando el servidor lo exige
+    // (control documental habilitado); con la bandera apagada el servidor nunca lo pide y el formulario no cambia.
+    const [historicalNeeded, setHistoricalNeeded] = useState(false);
+    const [historicalReason, setHistoricalReason] = useState("");
     const docReviewRef = useRef<{ acknowledged: true; justification: string } | null>(null);
 
     const handleSaveInternal = async (): Promise<{ ok: boolean, reservationId?: number, data?: any, error?: string }> => {
@@ -622,6 +626,7 @@ export default function ReservationFormModal({
             total_price: Number(formTotalPrice) || 0,
             notes: notesToSend || null,
             companions_json: formCompanions.length > 0 ? formCompanions : null,
+            ...(!reservationToEdit && formStatus === "checked_out" && historicalReason.trim() ? { historical_entry: { reason: historicalReason.trim() } } : {}),
             invoice_status: formInvoiceStatus,
             invoice_number: formInvoiceNumber || null,
             invoice_notes: formInvoiceNotes || null,
@@ -695,6 +700,10 @@ export default function ReservationFormModal({
             }
 
             const data = await res.json();
+            if (!reservationToEdit && res.status === 409 && (data?.code === "checkout_directo_no_permitido" || data?.code === "historico_fecha_invalida")) {
+                if (data.code === "checkout_directo_no_permitido") setHistoricalNeeded(true);
+                return { ok: false, error: data.message || data.error };
+            }
             const pendingDocs = reservationToEdit ? parseDocPending(Number(rAny.id), res.status, data) : null;
             if (pendingDocs) {
                 setDocPending(pendingDocs);
@@ -1563,6 +1572,15 @@ export default function ReservationFormModal({
                                     <option value="rechazada">⛔ Rechazada</option>
                                     <option value="blocked">🚫 Bloqueada</option>
                                 </select>
+
+                                {!reservationToEdit && historicalNeeded && formStatus === "checked_out" && (
+                                    <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="historical-entry">
+                                        <label htmlFor="historical-reason" className="block text-xs font-bold text-amber-900 uppercase mb-1">Motivo del ingreso histórico (obligatorio, 10 a 300 caracteres)</label>
+                                        <textarea id="historical-reason" value={historicalReason} maxLength={300} rows={2} onChange={(e) => setHistoricalReason(e.target.value)}
+                                            className="w-full border border-amber-300 p-2 rounded-lg bg-white" placeholder="Ej.: estadía anterior al sistema, regularizada con la empresa" />
+                                        <p className="mt-1 text-xs text-amber-900">{historicalReason.trim().length}/300 · Solo para estadías ya finalizadas (salida anterior a hoy). Queda registrado con su usuario y fecha y la documentación pendiente sigue en seguimiento. Para quien se retira hoy use el check-out normal.</p>
+                                    </div>
+                                )}
 
                                 <label className="block text-xs font-bold text-gray-500 uppercase mb-1">
                                     Fuente

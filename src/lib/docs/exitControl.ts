@@ -32,7 +32,9 @@ export type ControlRow = {
 export const hasDocIssue = (r: Pick<ControlRow, "commercial_missing" | "ceco_missing" | "company_review">): boolean =>
     (r.commercial_missing?.length ?? 0) > 0 || !!r.ceco_missing || !!r.company_review;
 /** Estadía finalizada con facturación pendiente (seguimiento administrativo independiente). */
-export const isBillingPending = (r: Pick<ControlRow, "status" | "tax_pending">): boolean => r.status === "checked_out" && !!r.tax_pending;
+/** Estadía terminada: «checked_out» y su equivalente heredado «salida» (el sistema existente las trata igual; «reservada»/«confirmada» NO se asumen equivalentes). */
+export const isFinishedStatus = (s: string | null | undefined): boolean => s === "checked_out" || s === "salida";
+export const isBillingPending = (r: Pick<ControlRow, "status" | "tax_pending">): boolean => isFinishedStatus(r.status) && !!r.tax_pending;
 
 /** Check-out registrado sin que pudiera comprobarse la documentación (fallo técnico): NO equivale a «completo». */
 export type PendingVerification = {
@@ -84,7 +86,7 @@ export function classify(row: ControlRow, now: Date, checkoutHHMM: string, tz: s
     const exit = zonedInstant(row.check_out.slice(0, 10), checkoutHHMM, tz);
     const hours = (exit.getTime() - now.getTime()) / 3_600_000;
     const base = { ...row, exit_at: exit.toISOString(), hours_to_exit: Math.round(hours * 10) / 10 };
-    if (row.status === "checked_out") return { ...base, bucket: "retirado" };
+    if (isFinishedStatus(row.status)) return { ...base, bucket: "retirado" };
     const today = localDay(now, tz);
     const day = row.check_out.slice(0, 10);
     if (day < today || (day === today && now.getTime() >= exit.getTime())) return { ...base, bucket: "atrasada" };
