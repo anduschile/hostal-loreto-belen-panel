@@ -7,6 +7,13 @@ import { z } from "zod";
 const text = (max: number) => z.string().max(max).nullable().optional();
 const money = z.number().finite().min(0).max(1_000_000_000);
 
+export const DISCOUNT_MSG = "El descuento porcentual no puede superar 100";
+
+/** Regla sobre la combinación EFECTIVA tipo/valor (la del cuerpo completada con la guardada). */
+export function discountError(type: string | null | undefined, value: number | null | undefined): string | null {
+    return type === "porcentaje" && typeof value === "number" && value > 100 ? DISCOUNT_MSG : null;
+}
+
 export const companyUpdateSchema = z
     .strictObject({
         name: z.string().trim().min(1, "El nombre de la empresa es obligatorio").max(200).optional(), // NOT NULL: sin null
@@ -23,8 +30,8 @@ export const companyUpdateSchema = z
         is_active: z.boolean().optional(),
     })
     .refine((v) => Object.keys(v).length > 0, { message: "No hay campos para actualizar" })
-    .refine((v) => !(v.discount_type === "porcentaje" && v.discount_value !== undefined && v.discount_value > 100), {
-        message: "El descuento porcentual no puede superar 100",
+    .refine((v) => discountError(v.discount_type, v.discount_value) === null, {
+        message: DISCOUNT_MSG,
         path: ["discount_value"],
     });
 

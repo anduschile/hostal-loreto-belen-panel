@@ -276,3 +276,119 @@ test("roles: sin sesión y housekeeping no llegan a la base en las tres rutas; r
         }
     }
 });
+
+// ───────────────────────── 32B-A: null histórico ≠ 0 al editar empresas ─────────────────────────
+test("formulario de empresas: al editar solo viaja lo modificado; null histórico no se convierte en 0; sin metadatos", async () => {
+    const { buildCompanyPayload } = await import(new URL("../src/lib/companies/form-payload.ts", import.meta.url).href);
+    const { companyUpdateSchema } = await import(new URL("../src/lib/validators/companies.ts", import.meta.url).href);
+    // Registro tal como lo devuelve GET /api/companies (select *): metadatos, columnas documentales y precios null
+    const stored = { id: 5, name: "Empresa Ficticia", rut: null, contact_name: "C", contact_email: null, contact_phone: null, notes: null, discount_type: null, discount_value: null,
+        credit_days: 30, precio_preferencial: null, precio_normal: 8000, is_active: true, created_at: "2026-01-01", updated_at: "2026-02-02", doc_tracking: true };
+    // Sin tocar nada → payload vacío (la página no llama a la API)
+    assert.deepEqual(buildCompanyPayload({ ...stored }, stored), {});
+    // Cambiar solo el nombre: no aparecen precios, descuento, id ni timestamps
+    const p = buildCompanyPayload({ ...stored, name: " Nuevo Nombre " }, stored);
+    assert.deepEqual(p, { name: "Nuevo Nombre" });
+    assert.equal(companyUpdateSchema.safeParse(p).success, true);
+    // Editar un precio deliberadamente a 0 SÍ se envía (decisión del usuario)
+    assert.deepEqual(buildCompanyPayload({ ...stored, precio_preferencial: 0 }, stored), { precio_preferencial: 0 });
+    // Alta: valores por defecto, todo dentro del contrato del PATCH/POST
+    const c = buildCompanyPayload({ name: "Alta", rut: "", discount_type: "ninguno", discount_value: 0, credit_days: 0, precio_preferencial: 0, precio_normal: 0, is_active: true }, null);
+    assert.equal(companyUpdateSchema.safeParse(c).success, true);
+    assert.deepEqual(Object.keys(buildCompanyPayload({ ...stored }, null)).filter((k) => !["name", "rut", "contact_name", "contact_email", "contact_phone", "notes", "discount_type", "discount_value", "credit_days", "precio_preferencial", "precio_normal", "is_active"].includes(k)), []);
+});
+
+test("empresas PATCH: guardar solo el nombre no toca precios (preserva null)", async () => {
+    const { PATCH } = await load("companies/[id]");
+    reset(); as("recepcion");
+    assert.equal((await PATCH(req("PATCH", { name: "Otro" }), ctx("5"))).status, 200);
+    const u = updates("hostal_companies")[0].args;
+    assert.deepEqual(Object.keys(u).sort(), ["name", "updated_at"]);
+});
+
+// ───────────────────────── 32B-B: descuento parcial con combinación efectiva ─────────────────────────
+test("empresas PATCH: descuento parcial valida la combinación efectiva tipo/valor con lo guardado", async () => {
+    const { PATCH } = await load("companies/[id]");
+    const store = (t: string | null, v: number | null) => ({ hostal_companies: { discount_type: t, discount_value: v } });
+    const cases: [any, ReturnType<typeof store>, number][] = [
+        [{ discount_value: 150 }, store("porcentaje", 10), 400],     // solo valor; tipo guardado porcentaje
+        [{ discount_value: 150 }, store("monto_fijo", 0), 200],      // mismo valor es válido como monto fijo
+        [{ discount_value: 150 }, store("ninguno", 0), 200],
+        [{ discount_value: 100 }, store("porcentaje", 10), 200],     // borde
+        [{ discount_value: 101 }, store("porcentaje", 10), 400],
+        [{ discount_type: "porcentaje" }, store("monto_fijo", 50000), 400], // solo tipo; valor guardado 50000
+        [{ discount_type: "porcentaje" }, store("monto_fijo", 20), 200],
+        [{ discount_type: "monto_fijo" }, store("porcentaje", 10), 200],
+        [{ discount_type: "porcentaje" }, store(null, null), 200],   // histórico sin valor
+        [{ discount_value: 150 }, store(null, null), 200],           // tipo null: no es porcentaje
+        [{ discount_type: "porcentaje", discount_value: 150 }, store("monto_fijo", 0), 400], // ambos: no necesita lectura
+        [{ discount_type: "monto_fijo", discount_value: 150 }, store("porcentaje", 10), 200],
+    ];
+    for (const [body, t, status] of cases) {
+        reset(); as("recepcion"); tables = t;
+        const res = await PATCH(req("PATCH", body), ctx("5"));
+        assert.equal(res.status, status, `${JSON.stringify(body)} con guardado ${JSON.stringify(t.hostal_companies)}`);
+        assert.equal(updates("hostal_companies").length, status === 200 ? 1 : 0, `escrituras con ${JSON.stringify(body)}`);
+    }
+    reset(); as("recepcion"); tables = {};
+    assert.equal((await PATCH(req("PATCH", { discount_value: 10 }), ctx("5"))).status, 404, "empresa inexistente");
+    assert.equal(writes().length, 0);
+});
+
+// ───────────────────────── 32B-C: snapshots al quitar y volver a elegir ─────────────────────────
+test("consumo: quitar la elección conserva el snapshot; volver a elegir lo recalcula con la regla vigente (sin cambios comerciales)", async () => {
+    const { PUT } = await load("meal-consumption/[id]");
+    // 1) Quitar elección: SOLO eleccion (+ updated_at), snapshot y plato servido intactos en la fila
+    reset(); as("recepcion"); tables = mealTables();
+    await PUT(req("PUT", { eleccion: null }), ctx("9"));
+    let u = updates("hostal_meal_consumption")[0].args;
+    assert.deepEqual(Object.keys(u).sort(), ["eleccion", "updated_at"]);
+    // 2) Volver a elegir A con la fila ya sin elección: se resuelven de nuevo precio y plato (regla vigente)
+    reset(); as("recepcion"); tables = { ...mealTables(), hostal_meal_consumption: { ...CONSUMPTION, eleccion: null } };
+    await PUT(req("PUT", { eleccion: "A" }), ctx("9"));
+    u = updates("hostal_meal_consumption")[0].args;
+    assert.deepEqual([u.eleccion, u.precio_snapshot, u.menu_servido_id], ["A", 9500, 21]);
+    // 3) Sin tarifa configurada: snapshot null + nota de revisión (comportamiento existente) y SIN aceptar precio del cliente
+    reset(); as("recepcion"); tables = { ...mealTables(), hostal_companies: { precio_preferencial: null, precio_normal: null } };
+    await PUT(req("PUT", { eleccion: "B" }), ctx("9"));
+    u = updates("hostal_meal_consumption")[0].args;
+    assert.equal(u.precio_snapshot, null);
+    assert.match(u.notas, /Precio no configurado/);
+    // Tarifa de empresa 0 (no null): regla existente conserva 0 en el snapshot y marca la nota; se documenta, no se cambia
+    reset(); as("recepcion"); tables = { ...mealTables(), hostal_companies: { precio_preferencial: 0, precio_normal: 0 } };
+    await PUT(req("PUT", { eleccion: "B" }), ctx("9"));
+    u = updates("hostal_meal_consumption")[0].args;
+    assert.equal(u.precio_snapshot, 0);
+    assert.match(u.notas, /Precio no configurado/);
+    assert.equal(u.menu_servido_id, 22);
+});
+
+// ───────────────────────── 32B-D: los consumidores legítimos no envían propiedades rechazadas ─────────────────────────
+test("consumidores reales: los cuerpos que arma la interfaz cumplen los nuevos esquemas", async () => {
+    const { guestUpdateSchema } = await import(new URL("../src/lib/validators/guests.ts", import.meta.url).href);
+    const { mealConsumptionUpdateSchema } = await import(new URL("../src/lib/validators/meal-consumption.ts", import.meta.url).href);
+    const { readFileSync } = await import("node:fs");
+    const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
+    const ok = (s: any, v: unknown, l: string) => assert.equal(s.safeParse(v).success, true, l);
+    // Cuerpos construidos con las mismas claves que los componentes (ver las fuentes comprobadas abajo)
+    ok(guestUpdateSchema, { id: 3, full_name: "N", document_id: "", email: "", phone: "", country: "", notes: "", is_active: true }, "HuespedesClient (editar)");
+    ok(guestUpdateSchema, { id: 3, email: "a@b.cl" }, "ReservationFormModal (email)");
+    ok(mealConsumptionUpdateSchema, { eleccion: "A" }, "MealConsumptionTable elección");
+    ok(mealConsumptionUpdateSchema, { eleccion: null }, "MealConsumptionTable quitar elección");
+    ok(mealConsumptionUpdateSchema, { estado_whatsapp: "respondido" }, "MealConsumptionTable estado");
+    ok(mealConsumptionUpdateSchema, { estado_whatsapp: "enviado", whatsapp_enviado_at: new Date().toISOString() }, "WhatsappPreviewModal");
+    // Guardia sobre las fuentes: las claves que envían siguen siendo exactamente esas
+    const hues = src("app/panel/huespedes/HuespedesClient.tsx");
+    assert.match(hues, /body: JSON\.stringify\(\{ id: editingGuest\.id, \.\.\.payload \}\)/);
+    const keys = /const payload = \{([^}]*)\}/.exec(hues)![1].split(",").map((x) => x.split(":")[0].trim()).filter(Boolean);
+    assert.deepEqual(keys, ["full_name", "document_id", "email", "phone", "country", "notes", "is_active"]);
+    assert.match(src("components/reservations/ReservationFormModal.tsx"), /id: Number\(formGuestId\),\s*email: formGuestEmail\.trim\(\)\s*\}/);
+    for (const f of ["components/menus/MealConsumptionTable.tsx", "components/menus/WhatsappPreviewModal.tsx"]) {
+        const t = src(f);
+        assert.equal(/precio_snapshot|menu_servido_id/.test(/meal-consumption\/\$\{[^`]*`[\s\S]{0,200}?JSON\.stringify\(([\s\S]*?)\)\s*,?\s*\}/.exec(t)?.[1] ?? ""), false, `${f} envía campos del servidor`);
+    }
+    // El formulario de empresas ya no envía el registro completo
+    assert.match(src("app/panel/empresas/page.tsx"), /buildCompanyPayload\(formData, editingCompany\)/);
+    assert.equal(/JSON\.stringify\(formData\)/.test(src("app/panel/empresas/page.tsx")), false);
+    assert.match(src("app/panel/empresas/page.tsx"), /JSON\.stringify\(\{ is_active: newState \}\)/);
+});

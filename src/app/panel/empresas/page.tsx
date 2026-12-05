@@ -8,6 +8,7 @@ import { Plus, Edit2, Search, Building2, CheckCircle2, XCircle, Loader2, X, File
 import CompanyTermsModal from "@/components/docs/CompanyTermsModal";
 import { useDocControlEnabled } from "@/components/docs/DocFlag";
 import { can } from "@/lib/auth/permissions";
+import { buildCompanyPayload } from "@/lib/companies/form-payload";
 import { toast } from "sonner";
 
 type Company = {
@@ -25,25 +26,6 @@ type Company = {
     precio_normal?: number;
     is_active: boolean;
 };
-
-// SEG-04: al editar, formData parte del registro completo (id, created_at, updated_at, columnas documentales...).
-// La API rechaza campos fuera de su contrato, así que se envía SOLO lo que el formulario edita.
-function buildCompanyPayload(f: Partial<Company>) {
-    return {
-        name: (f.name ?? "").trim(),
-        rut: f.rut ?? null,
-        contact_name: f.contact_name ?? null,
-        contact_email: f.contact_email ?? null,
-        contact_phone: f.contact_phone ?? null,
-        notes: f.notes ?? null,
-        discount_type: f.discount_type ?? "ninguno",
-        discount_value: Number(f.discount_value) || 0,
-        credit_days: Number(f.credit_days) || 0,
-        precio_preferencial: Number(f.precio_preferencial) || 0,
-        precio_normal: Number(f.precio_normal) || 0,
-        is_active: f.is_active ?? true,
-    };
-}
 
 export default function CompaniesPage() {
     const { user, role, loading: authLoading } = useAuth();
@@ -153,10 +135,18 @@ export default function CompaniesPage() {
                 return;
             }
 
+            const payload = buildCompanyPayload(formData, editingCompany);
+            if (editingCompany && Object.keys(payload).length === 0) {
+                toast.info("No hay cambios que guardar.");
+                setIsModalOpen(false);
+                setSaving(false);
+                return;
+            }
+
             const res = await fetch(url, {
                 method,
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(buildCompanyPayload(formData)),
+                body: JSON.stringify(payload),
             });
 
             const data = await res.json();

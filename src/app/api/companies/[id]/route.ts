@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { companyUpdateSchema, parsePositiveId } from "@/lib/validators/companies";
+import { companyUpdateSchema, parsePositiveId, discountError } from "@/lib/validators/companies";
 
 const supabase = createClient();
 
@@ -22,6 +22,21 @@ export async function PATCH(
         const parsed = companyUpdateSchema.safeParse(body);
         if (!parsed.success) {
             return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos", details: parsed.error.flatten() }, { status: 400 });
+        }
+
+        // Descuento parcial: si llega solo tipo o solo valor, se valida la combinación efectiva con lo guardado.
+        const d = parsed.data;
+        if ((d.discount_type !== undefined) !== (d.discount_value !== undefined)) {
+            const { data: current, error: curErr } = await supabase
+                .from("hostal_companies")
+                .select("discount_type, discount_value")
+                .eq("id", id)
+                .single();
+            if (curErr || !current) {
+                return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
+            }
+            const msg = discountError(d.discount_type ?? current.discount_type, d.discount_value ?? Number(current.discount_value));
+            if (msg) return NextResponse.json({ error: msg }, { status: 400 });
         }
 
         const { error } = await supabase
