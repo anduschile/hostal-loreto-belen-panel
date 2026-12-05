@@ -1,7 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { getGuests, createGuest, updateGuest, deleteGuest } from "@/lib/data/guests";
-import { guestSchema } from "@/lib/validators/guests";
+import { guestSchema, guestUpdateSchema } from "@/lib/validators/guests";
 
 export const dynamic = "force-dynamic";
 
@@ -39,9 +39,13 @@ export async function PUT(req: Request) {
     if ("response" in auth) return auth.response;
 
     try {
-        const body = await req.json();
-        const { id, ...updates } = body;
-        if (!id) throw new Error("ID es requerido");
+        const body = await req.json().catch(() => undefined);
+        // SEG-04: contrato explícito (strict). Nada se escribe si la validación falla.
+        const parsed = guestUpdateSchema.safeParse(body);
+        if (!parsed.success) {
+            return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos", details: parsed.error.flatten() }, { status: 400 });
+        }
+        const { id, ...updates } = parsed.data;
 
         const updatedGuest = await updateGuest(id, updates);
         return NextResponse.json({ ok: true, data: updatedGuest });

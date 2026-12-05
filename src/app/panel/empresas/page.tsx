@@ -8,6 +8,7 @@ import { Plus, Edit2, Search, Building2, CheckCircle2, XCircle, Loader2, X, File
 import CompanyTermsModal from "@/components/docs/CompanyTermsModal";
 import { useDocControlEnabled } from "@/components/docs/DocFlag";
 import { can } from "@/lib/auth/permissions";
+import { buildCompanyPayload } from "@/lib/companies/form-payload";
 import { toast } from "sonner";
 
 type Company = {
@@ -134,10 +135,18 @@ export default function CompaniesPage() {
                 return;
             }
 
+            const payload = buildCompanyPayload(formData, editingCompany);
+            if (editingCompany && Object.keys(payload).length === 0) {
+                toast.info("No hay cambios que guardar.");
+                setIsModalOpen(false);
+                setSaving(false);
+                return;
+            }
+
             const res = await fetch(url, {
                 method,
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(formData),
+                body: JSON.stringify(payload),
             });
 
             const data = await res.json();

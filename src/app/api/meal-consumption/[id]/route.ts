@@ -4,6 +4,8 @@ import { getMealConsumptionById, updateMealConsumption, deleteMealConsumption } 
 import { getMealServiceById } from "@/lib/data/meal-services";
 import { getPriceForMenu } from "@/lib/data/menu-prices";
 import { createClient } from "@/lib/supabase/server";
+import { mealConsumptionUpdateSchema, type MealConsumptionInternalUpdate } from "@/lib/validators/meal-consumption";
+import { parsePositiveId } from "@/lib/validators/companies";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +17,20 @@ export async function PUT(
     if ("response" in auth) return auth.response;
 
   try {
-    const { id } = await params;
-    const consumptionId = parseInt(id, 10);
-    const body = await req.json();
+    const consumptionId = parsePositiveId((await params).id);
+    if (!consumptionId) {
+      return NextResponse.json({ ok: false, error: "ID inválido" }, { status: 400 });
+    }
+
+    // SEG-04: contrato público estricto. precio_snapshot y menu_servido_id los fija solo el servidor (más abajo).
+    const parsed = mealConsumptionUpdateSchema.safeParse(await req.json().catch(() => undefined));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+    const body: MealConsumptionInternalUpdate = { ...parsed.data };
 
     const consumption = await getMealConsumptionById(consumptionId);
     if (!consumption) {
@@ -114,8 +127,10 @@ export async function DELETE(
     if ("response" in auth) return auth.response;
 
   try {
-    const { id } = await params;
-    const consumptionId = parseInt(id, 10);
+    const consumptionId = parsePositiveId((await params).id);
+    if (!consumptionId) {
+      return NextResponse.json({ ok: false, error: "ID inválido" }, { status: 400 });
+    }
 
     const consumption = await getMealConsumptionById(consumptionId);
     if (!consumption) {
