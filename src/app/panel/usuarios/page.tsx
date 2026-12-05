@@ -109,7 +109,10 @@ export default function UsersPage() {
             role: formData.role,
           }),
         });
-        if (!res.ok) throw new Error("Error al actualizar");
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || "Error al actualizar");
+        }
         toast.success("Usuario actualizado.");
       } else {
         // Create

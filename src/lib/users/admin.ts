@@ -1,0 +1,42 @@
+// SEG-05 / H-06 — utilidades de administración de usuarios (servidor).
+// Fuente de autoridad de permisos: la fila ACTIVA de hostal_users (rol leído en el servidor, H-03). Supabase Auth solo
+// autentica; su user_metadata es informativo y se mantiene sincronizado, pero nunca otorga permisos.
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+
+export const LAST_SUPERADMIN_MSG = "No se puede eliminar, desactivar ni degradar al último superadministrador activo.";
+export const USER_COLUMNS = "id, supabase_user_id, email, full_name, role, is_active, created_at";
+
+/** Error de Auth ya clasificado (sin exponer mensajes internos). */
+export function authFailure(err: any): { status: number; code: string; message: string } {
+    const code = String(err?.code ?? "");
+    const msg = String(err?.message ?? "").toLowerCase();
+    if (code === "email_exists" || code === "user_already_exists" || msg.includes("already been registered") || msg.includes("already registered"))
+        return { status: 409, code: "email_exists", message: "Ya existe un usuario con ese correo." };
+    if (code === "weak_password") return { status: 400, code: "weak_password", message: "La contraseña no cumple los requisitos de seguridad." };
+    if (code === "user_not_found" || err?.status === 404 || msg.includes("user not found"))
+        return { status: 404, code: "user_not_found", message: "Usuario no encontrado." };
+    return { status: 502, code: "auth_error", message: "No se pudo completar la operación con el servicio de autenticación." };
+}
+
+/** ¿Existe otro superadministrador activo distinto de `excludeId`? (lectura; la garantía atómica es el trigger de la migración). */
+export async function hasOtherActiveSuperadmin(excludeId: string): Promise<boolean> {
+    const { data, error } = await supabaseAdmin
+        .from("hostal_users")
+        .select("supabase_user_id")
+        .eq("role", "superadmin")
+        .eq("is_active", true)
+        .neq("supabase_user_id", excludeId)
+        .limit(1);
+    if (error) throw error;
+    return (data?.length ?? 0) > 0;
+}
+
+/** ¿Queda al menos un superadministrador activo? (verificación posterior a la escritura). */
+export async function anyActiveSuperadmin(): Promise<boolean> {
+    const { data, error } = await supabaseAdmin.from("hostal_users").select("supabase_user_id").eq("role", "superadmin").eq("is_active", true).limit(1);
+    if (error) throw error;
+    return (data?.length ?? 0) > 0;
+}
+
+/** El trigger de la migración SEG-05 (si está aplicado) rechaza con este mensaje; se traduce a 409. */
+export const isLastSuperadminDbError = (e: any) => /ultimo_superadmin/.test(String(e?.message ?? ""));
