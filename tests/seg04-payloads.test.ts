@@ -18,16 +18,18 @@ const updates = (name: string) => calls.filter((c) => c.kind === "update" && c.n
 
 function builder(table: string): any {
     const b: any = {};
+    let isUpdate = false;
     for (const m of ["select", "eq", "neq", "lt", "lte", "gt", "in", "is", "not", "order", "limit", "range", "or"]) b[m] = () => b;
-    b.update = (payload: any) => { calls.push({ kind: "update", name: table, args: payload }); return b; };
+    b.update = (payload: any) => { isUpdate = true; calls.push({ kind: "update", name: table, args: payload }); return b; };
     b.insert = (payload: any) => { calls.push({ kind: "insert", name: table, args: payload }); return b; };
     b.delete = () => { calls.push({ kind: "delete", name: table }); return b; };
     const one = async () => {
         const v = table === "hostal_users" ? state.profile : tables[table];
         return v ? { data: v, error: null } : { data: null, error: { code: "PGRST116", message: "no rows" } };
     };
-    b.maybeSingle = one; b.single = one;
-    b.then = (res: any, rej: any) => Promise.resolve({ data: [], error: null }).then(res, rej);
+    b.single = one;
+    b.maybeSingle = async () => { const r: any = await one(); return r.error ? { data: null, error: null } : r; }; // como supabase-js: sin fila ⇒ data null, sin error
+    b.then = (res: any, rej: any) => Promise.resolve({ data: isUpdate ? [{ id: 1 }] : [], error: null }).then(res, rej);
     return b;
 }
 const fakeClient = { from: (t: string) => builder(t) };
@@ -382,7 +384,7 @@ test("consumidores reales: los cuerpos que arma la interfaz cumplen los nuevos e
     assert.match(hues, /body: JSON\.stringify\(\{ id: editingGuest\.id, \.\.\.payload \}\)/);
     const keys = /const payload = \{([^}]*)\}/.exec(hues)![1].split(",").map((x) => x.split(":")[0].trim()).filter(Boolean);
     assert.deepEqual(keys, ["full_name", "document_id", "email", "phone", "country", "notes", "is_active"]);
-    assert.match(src("components/reservations/ReservationFormModal.tsx"), /id: Number\(formGuestId\),\s*email: formGuestEmail\.trim\(\)\s*\}/);
+    assert.match(src("lib/guests/email-update.ts"), /JSON\.stringify\(\{ id: guestId, email \}\)/);
     for (const f of ["components/menus/MealConsumptionTable.tsx", "components/menus/WhatsappPreviewModal.tsx"]) {
         const t = src(f);
         assert.equal(/precio_snapshot|menu_servido_id/.test(/meal-consumption\/\$\{[^`]*`[\s\S]{0,200}?JSON\.stringify\(([\s\S]*?)\)\s*,?\s*\}/.exec(t)?.[1] ?? ""), false, `${f} envía campos del servidor`);

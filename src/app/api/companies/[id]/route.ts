@@ -25,29 +25,47 @@ export async function PATCH(
         }
 
         // Descuento parcial: si llega solo tipo o solo valor, se valida la combinación efectiva con lo guardado.
+        // El UPDATE queda condicionado a que esos valores sigan vigentes (control optimista, sin migración):
+        // así dos solicitudes simultáneas, válidas por separado, no pueden producir una combinación inválida.
         const d = parsed.data;
+        let guard: { discount_type: string | null; discount_value: unknown } | null = null;
         if ((d.discount_type !== undefined) !== (d.discount_value !== undefined)) {
             const { data: current, error: curErr } = await supabase
                 .from("hostal_companies")
                 .select("discount_type, discount_value")
                 .eq("id", id)
-                .single();
-            if (curErr || !current) {
-                return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
-            }
+                .maybeSingle();
+            if (curErr) throw curErr;
+            if (!current) return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
             const msg = discountError(d.discount_type ?? current.discount_type, d.discount_value ?? Number(current.discount_value));
             if (msg) return NextResponse.json({ error: msg }, { status: 400 });
+            guard = { discount_type: current.discount_type ?? null, discount_value: current.discount_value ?? null };
         }
 
-        const { error } = await supabase
+        let q = supabase
             .from("hostal_companies")
             .update({
                 ...parsed.data,
                 updated_at: new Date().toISOString()
             })
             .eq("id", id);
-
+        if (guard) {
+            // null → .is(); valores no nulos → .eq()
+            q = guard.discount_type === null ? q.is("discount_type", null) : q.eq("discount_type", guard.discount_type);
+            q = guard.discount_value === null ? q.is("discount_value", null) : q.eq("discount_value", guard.discount_value as any);
+        }
+        const { data: updated, error } = await q.select("id");
         if (error) throw error;
+
+        if (!updated || updated.length === 0) {
+            if (guard) {
+                return NextResponse.json(
+                    { error: "La empresa fue modificada por otra solicitud mientras se guardaba. Recarga los datos e inténtalo de nuevo." },
+                    { status: 409 }
+                );
+            }
+            return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
+        }
 
         return NextResponse.json({ success: true });
     } catch (error: any) {
@@ -70,12 +88,16 @@ export async function DELETE(
         if (!id) return NextResponse.json({ error: "ID de empresa inválido" }, { status: 400 });
 
         // Option A: Soft delete (set is_active = false)
-        const { error } = await supabase
+        const { data: updated, error } = await supabase
             .from("hostal_companies")
             .update({ is_active: false })
-            .eq("id", id);
+            .eq("id", id)
+            .select("id");
 
         if (error) throw error;
+        if (!updated || updated.length === 0) {
+            return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
+        }
 
         return NextResponse.json({ success: true });
     } catch (error: any) {

@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { Reservation, Guest, HostalRoom } from "@/types/hostal";
 import { differenceInDays, parseISO } from "date-fns";
 import CheckoutDocDialog, { parseDocPending, type CheckoutDocInfo } from "@/components/docs/CheckoutDocDialog";
+import { updateGuestEmailIfChanged } from "@/lib/guests/email-update";
 
 type Props = {
     isOpen: boolean;
@@ -664,22 +665,14 @@ export default function ReservationFormModal({
         }
 
         try {
-            // STEP 1: Update Guest Email if changed
-            if (formGuestId && formGuestEmail) {
+            // STEP 1: Update Guest Email if changed. Si falla, NO se continúa: el voucher se envía al correo
+            // persistido del huésped, así que no puede guardarse/enviarse con un destinatario distinto al mostrado.
+            if (formGuestId) {
                 const currentGuest = guests.find(g => String(g.id) === formGuestId);
-                // If guest has no email OR email is different, update it.
-                // We trust the form value.
-                if (currentGuest && (currentGuest.email || "").trim().toLowerCase() !== formGuestEmail.trim().toLowerCase()) {
-                    await fetch("/api/guests", {
-                        method: "PUT",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            id: Number(formGuestId),
-                            email: formGuestEmail.trim()
-                        }),
-                    });
-                    // We don't block if this fails, but ideally it should work.
-                }
+                const emailRes = await updateGuestEmailIfChanged(
+                    Number(formGuestId), formGuestEmail, currentGuest?.email, !!currentGuest
+                );
+                if ("error" in emailRes) return { ok: false, error: emailRes.error };
             }
 
             // STEP 2: Save Reservation
