@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "fix/seg-04-validacion-payloads": false
+    }
+  }
+}
