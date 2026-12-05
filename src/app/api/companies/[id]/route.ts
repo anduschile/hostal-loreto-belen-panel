@@ -1,6 +1,7 @@
 import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { companyUpdateSchema, parsePositiveId } from "@/lib/validators/companies";
 
 const supabase = createClient();
 
@@ -13,16 +14,23 @@ export async function PATCH(
     if ("response" in auth) return auth.response;
 
     try {
-        const body = await req.json();
-        const { id } = await params;
+        const id = parsePositiveId((await params).id);
+        if (!id) return NextResponse.json({ error: "ID de empresa inválido" }, { status: 400 });
+
+        // SEG-04: lista explícita de campos (strict); id/created_at/updated_at los gestiona el servidor.
+        const body = await req.json().catch(() => undefined);
+        const parsed = companyUpdateSchema.safeParse(body);
+        if (!parsed.success) {
+            return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos", details: parsed.error.flatten() }, { status: 400 });
+        }
 
         const { error } = await supabase
             .from("hostal_companies")
             .update({
-                ...body,
+                ...parsed.data,
                 updated_at: new Date().toISOString()
             })
-            .eq("id", id); // ID should be numeric based on table def
+            .eq("id", id);
 
         if (error) throw error;
 
@@ -43,7 +51,8 @@ export async function DELETE(
     if ("response" in auth) return auth.response;
 
     try {
-        const { id } = await params;
+        const id = parsePositiveId((await params).id);
+        if (!id) return NextResponse.json({ error: "ID de empresa inválido" }, { status: 400 });
 
         // Option A: Soft delete (set is_active = false)
         const { error } = await supabase

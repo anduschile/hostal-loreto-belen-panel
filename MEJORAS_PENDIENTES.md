@@ -136,7 +136,7 @@ Diagnóstico de solo lectura sobre `master` (4582ae5). Prioridades: **Alta** = c
 | H-01 | Alta | `hostal_public_create_request` (SECURITY DEFINER) ejecutable por PUBLIC/anon/authenticated: se puede llamar por `/rest/v1/rpc/` saltándose Turnstile, honeypot y CORS; los límites de la base son burlables. | **Aplicada en producción el 03/12/2026 y validada** (ver 7.7) |
 | H-02 | Alta | Dependencias vulnerables (`next`, `zod`, `postcss`, `sharp`, `source-map-js`, `uuid`/`exceljs` y transitivas): 21 en `npm audit` (10 en producción). | **Cerrado el 03/12/2026.** Correcciones integradas en `master` (PR #11); auditoría 21 → 0 vulnerabilidades totales y 10 → 0 en producción; pruebas locales y Vercel Preview satisfactorias; despliegue confirmado por el usuario (ver 7.9) |
 | H-03 | Media | Casi ninguna ruta `/api` valida rol: cualquier usuario activo (incluido `housekeeping`) accede a pagos, huéspedes, reservas, empresas, menús. Las páginas del panel tampoco comprobaban rol. | **Implementado localmente en la rama `fix/seg-03-autorizacion-roles`; pruebas aprobadas. No cerrado:** pendiente de PR, validación en Vercel Preview (ver 7.10 y `docs/SEG-03_H-03_matriz_permisos.md`) |
-| H-04 | Media | `PUT /api/guests`, `PATCH /api/companies/[id]` y `PUT /api/meal-consumption/[id]` pasan el cuerpo sin lista de campos autorizados a `.update()` (mass-assignment). | Pendiente (ampliado en SEG-03) |
+| H-04 | Media | `PUT /api/guests`, `PATCH /api/companies/[id]` y `PUT /api/meal-consumption/[id]` pasan el cuerpo sin lista de campos autorizados a `.update()` (mass-assignment). | **Implementado en la rama `fix/seg-04-validacion-payloads`; pruebas unitarias aprobadas. Pendiente de revisión independiente y de validación funcional en `anduschile-testing`. No publicado ni cerrado en producción.** Ver 7.11 |
 | H-05 | Media | Sin rate limiting a nivel de aplicación. | Pendiente |
 | H-06 | Media | `/api/users` (POST/PATCH) sin validar email, contraseña ni rol. | Pendiente |
 | H-07 | Media | Proyecto Supabase compartido con otras apps: tablas sin RLS, funciones SECURITY DEFINER expuestas, buckets públicos, contraseñas filtradas sin proteger. | Pendiente (fuera del alcance del hostal) |
@@ -216,3 +216,11 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 ---
 
 *Este documento se actualiza manualmente. Revisar y depurar cada vez que se cierre una ronda de mejoras.*
+
+### 7.11. SEG-04 / H-04 — Validación de payloads (rama local; pendiente de revisión, sin push ni PR)
+- **Huéspedes (`PUT /api/guests`):** esquema Zod estricto `guestUpdateSchema` (id entero positivo + campos opcionales: full_name, document_id, email, phone, country, notes, is_active; al menos uno). Rechaza con 400 cualquier otra propiedad. La capa de datos (`createGuest`/`updateGuest`) además filtra a las columnas editables.
+- **Empresas (`PATCH /api/companies/[id]`):** `companyUpdateSchema` estricto (name, rut, contact_*, notes, discount_type/value, credit_days, precio_preferencial/normal, is_active). `id`, `created_at`, `updated_at` los fija el servidor. El id de la URL se valida en PATCH y DELETE. `/panel/empresas` ahora envía solo esos campos (antes enviaba el registro completo).
+- **Consumo de comidas (`PUT /api/meal-consumption/[id]`):** contrato público estricto (eleccion A/B/null, estado_whatsapp, whatsapp_enviado_at ISO, notas). `precio_snapshot` y `menu_servido_id` ya no se aceptan del navegador: solo el servidor los calcula al elegir A/B (lógica de tarifas sin cambios).
+- **Observaciones no tocadas (decisión comercial/otro alcance):** `POST /api/companies` ignora `precio_preferencial`/`precio_normal` al crear; quitar la elección (null) no borra el snapshot anterior (los reportes filtran `eleccion` no nula); `POST /api/meal-services/[id]/consumption/manual` queda fuera de esta ronda.
+- Pruebas: `tests/seg04-payloads.test.ts` (14). Sin migraciones SQL. Pendientes sin cambios: ACL de LB-COT-02, permisos de `hostal_quotes_id_seq`, H-06.
+
