@@ -1,6 +1,6 @@
 # SEG-05 / H-06 — Plan de aplicación, verificación y procedimientos administrativos
 
-Estado al **06/12/2026, cierre documental de Prompt 33D**: migración **aplicada exclusivamente en `anduschile-testing` (`fswcpfscdanufxqlubut`)** por ChatGPT antes de esta continuidad; segunda corrida de Claude **39/39 aprobadas**. Producción pendiente; sin push, PR, merge ni despliegue. Revisión de evidencias sobre HEAD `4d78cb542fa6db9f5f11a330f643e403b2205d37`, rama `fix/seg-05-seguridad-usuarios`, worktree inicialmente limpio. Se usó `git.exe` para respetar los enlaces Windows del worktree desde WSL, sin alterar su configuración.
+Estado al **06/12/2026, cierre en producción**: SEG-05 aplicada en testing (`fswcpfscdanufxqlubut`) y producción (`khryuvmashcqwsuhhsdd`), luego fusionada y desplegada vía PR #16. Prueba autenticada de lectura confirmada por José. §6 conserva las evidencias históricas 33D; §7 registra el cierre definitivo.
 
 ## 1. Principio de aislamiento (instancia compartida)
 
@@ -12,11 +12,11 @@ Los endpoints ordinarios del hostal:
 - no escriben `user_metadata` global (el rol/nombre autoritativos viven en `hostal_users`).
 Prueba de regresión: `tests/seg05-usuarios.test.ts` (la API admin simulada lanza `PROHIBIDO` ante cualquier operación distinta de `createUser`; hay una prueba de código que lo exige).
 
-## 2. Migración SQL (aplicada en testing; pendiente en producción)
+## 2. Migración SQL (aplicada en testing y producción)
 
 `supabase/migrations/20261205120000_seg05_h06_proteger_ultimo_superadmin.sql` · rollback `supabase/rollback/20261205120000_seg05_h06_rollback.sql`.
 
-**Correspondencia de historial (33D):** el archivo local conserva la versión **`20261205120000`**; en testing se registró como **`20261206032641_seg05_h06_proteger_ultimo_superadmin`** (versión `20261206032641`, nombre `seg05_h06_proteger_ultimo_superadmin`). La diferencia de identificadores no implica una migración pendiente en testing: **NO volver a aplicarla**. No se renombró el SQL ni se reparó el historial. El comentario local «NO APLICADA» es histórico y quedó intacto; este documento registra el estado vigente. La continuidad no comparó el cuerpo SQL remoto byte a byte con el archivo local. Antes de automatizar futuras migraciones, conciliar esta correspondencia mediante una revisión específica del historial, sin ejecutar `db push` indiscriminadamente.
+**Correspondencia de historial (33D):** el archivo local conserva la versión **`20261205120000`**; en testing se registró como **`20261206032641_seg05_h06_proteger_ultimo_superadmin`** (versión `20261206032641`, nombre `seg05_h06_proteger_ultimo_superadmin`). Producción: `20261206042859_seg05_h06_proteger_ultimo_superadmin`. La diferencia de identificadores no implica una migración pendiente: **NO volver a aplicarla en ninguno de los dos entornos**. No se renombró el SQL ni se reparó el historial. El comentario local «NO APLICADA» es histórico y quedó intacto; este documento registra el estado vigente. La continuidad no comparó el cuerpo SQL remoto byte a byte con el archivo local. Antes de automatizar futuras migraciones, conciliar esta correspondencia mediante una revisión específica del historial, sin ejecutar `db push` indiscriminadamente.
 
 Alcance exclusivo: 2 funciones `hostal_guard_*` y 2 triggers sobre `public.hostal_users`. No toca `auth`, `storage`, otras tablas, políticas ni privilegios.
 - Precondición: aborta si no hay ningún superadmin activo.
@@ -122,3 +122,13 @@ Evidencia externa al repositorio en `../_evidencia_seg05/`, conservada sin modif
 **APTO técnico condicionado para publicación de SEG-05**, según las evidencias de testing disponibles y con los límites de §6.3–6.4. **NO APTO para despliegue inmediato sin cumplir §3:** revisión independiente del código, autorización y respaldo de producción, precondición de superadmin, migración en producción, verificación de los 2 triggers antes de publicar la API y smoke test autenticado posterior. No hay certificación de producción en este cierre.
 
 Esta continuidad solo cambia `MEJORAS_PENDIENTES.md` y este plan y crea un commit local documental. No reaplica la migración de testing, modifica código funcional, restaura metadatos, hace push, PR, merge ni despliegue. **Prompt 34 — Separación de Loreto Belén a un proyecto Supabase independiente** se mantiene como siguiente prioridad técnica; no iniciado aquí.
+
+
+## 7. Cierre en producción — 06/12/2026
+
+- Autorizaciones separadas de José: respaldo/migración, luego fusión/despliegue. Respaldo BD-02 `hostal_2026-12-06_0122.zip.gpg` generado con seis etapas, manifiesto y `pg_restore --list`; no verificado descifrado, segunda copia ni restauración integral en esta intervención.
+- Migración exacta del PR (blob `6eeb1cbccabeb8b013cd9e23791360ab45b7049d`), historial producción `20261206042859`. Dos funciones y dos triggers activos sobre `hostal_users`, definiciones y ACL iguales a testing, EXECUTE denegado a anon/authenticated. No reaplicar ni reparar historial indiscriminadamente.
+- Antes/después y tras despliegue: 4 membresías, 2 superadministradores, 62 identidades globales; huellas completas de ambas tablas idénticas. Huellas de funciones/triggers ajenos, políticas, privilegios por defecto y ACL/RLS de relaciones también idénticas tras migración. No se escribieron usuarios reales de prueba.
+- PR #16 fusionado: `30f10b46d2667d8798c9ac4ab9d5ba7c915c753b`, Vercel `dpl_3tnPr7WPtji31QjFMQgnhxeYtwqD` READY, dominio `reservaslb.anduschile.com`; sin errores/fatales en la consulta inicial (no certifica ausencia futura).
+- José confirmó el smoke test autenticado de lectura en /panel/usuarios: cuatro usuarios, dos superadmins y dos recepción. No se probaron altas, bajas o degradaciones reales en producción; quedaron validadas en testing. H-06 cerrado en su alcance.
+- Prompt 34A: inventario y plan en `docs/lb-34/PLAN_SEPARACION_SUPABASE.md`. Ningún cambio de producción adicional.
