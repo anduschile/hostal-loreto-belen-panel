@@ -45,3 +45,14 @@ Organización conectada Free; origen activo, anduschile-testing `fswcpfscdanufxq
 - Hash/filas por tabla comparadas con snapshot final, cinco archivos verificados con hashes y paths; no pérdida de reservas/pagos/cotizaciones. Cambios explícitos (URLs/UUID si procede) documentados.
 - Pruebas sintéticas, luego autenticadas acordadas en destino, sin emails/WhatsApp reales; disponibilidad pública y reservas con flujo habitual; flag E01 apagada. Retorno probado sin afectar apps restantes.
 - No iniciar copia real ni crear destino hasta decisión sobre cupo/titularidad. Este plan no autoriza corte.
+
+
+## 34B — Preparación del control de integridad (06/12/2026)
+José confirmó disponer de una cuenta alternativa con proyectos de prueba y sin aplicaciones operativas. La conexión visible aún corresponde a la cuenta anterior; el destino y su cupo no están confirmados. No se ha creado ni pausado ningún proyecto. No se ha extraído ninguna fila real.
+
+Paquete de verificación en `docs/lb-34/`:
+- `manifest-integridad.sql`: SELECT de solo lectura; devuelve métricas y huellas operativas, no filas personales ni claves. Probado contra el origen real: 20 tablas/3.676 filas, 19 secuencias, 8 funciones (incluye helper), 3 triggers, 63 constraints, 46 índices, 253 columnas, 0 políticas de tablas hostal, 39 relaciones, 4 identidades vinculadas sin huérfanos, 2 superadmins, 5 objetos. Bucket público, límite 5 MiB, JPEG/PNG/WebP.
+- `compare-manifests.mjs`: comparador estricto offline, sin dependencias externas. Devuelve estado por sección sin imprimir valores de huellas, datos o credenciales. Código 0 = coincidencia estricta; 1 = diferencias/inventario insuficiente; 2 = entrada/ejecución inválida.
+- `compare-manifests.test.mjs`: 6/6 pruebas locales con datos sintéticos, incluyendo discrepancias de filas, pérdida de objetos, Auth contaminado y almacenamiento.
+
+Ejecutar la consulta en origen y destino con mismo PostgreSQL/formatos, después de congelar escrituras; exportar JSON en entorno privado, nunca a Git/chat. Si se usa psql, imprimir únicamente el JSON con `-At` y los parámetros de sesión indicados en SQL. Comparar con `node docs/lb-34/compare-manifests.mjs origen.json destino.json`. Las huellas comparan las filas y catálogo visible; no sustituyen comparación de bytes de Storage ni pruebas de login/roles. Se exige cero identidades adicionales en destino. Si hay transformación autorizada (p. ej. ACL de secuencias más estricta, UUID por reset de cuentas o divergencia deliberada de versión PostgreSQL), el comparador debe informar FAIL hasta revisar y documentar cada diferencia; nunca alterar manifiestos para forzar PASS. No ejecutar importación ni cambiar Vercel. Pendiente paquete de exportación/importación y ensayo real, posterior a validación del destino.
