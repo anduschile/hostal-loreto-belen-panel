@@ -27,6 +27,7 @@ let insertLost = false;                         // el INSERT se confirma pero la
 let verifyFails = false;                        // la lectura de verificación posterior al INSERT falla
 let insertDone = false;
 let hook: (() => Promise<void> | void) | null = null; // antes del siguiente UPDATE/DELETE de hostal_users
+let hookUpdate: (() => Promise<void> | void) | null = null; // antes del siguiente UPDATE (p. ej. la desactivación tras un error de FK)
 let dbWrites = 0;
 let errors: string[] = [];
 
@@ -35,7 +36,7 @@ const ident = (id: string, email: string, meta: Row = {}): Row => ({ id, email, 
 const seed = (...more: Row[]) => {
     rows = [user(ACTOR, "superadmin"), ...more];
     identities = new Map(rows.map((r) => [r.supabase_user_id, ident(r.supabase_user_id, r.email, { app: "ambas" })]));
-    otherApp = new Map(); authCalls = []; authFail = {}; dbFail = {}; fkRefs = new Set(); triggerOn = true; insertLost = false; verifyFails = false; insertDone = false; hook = null; dbWrites = 0; errors = [];
+    otherApp = new Map(); authCalls = []; authFail = {}; dbFail = {}; fkRefs = new Set(); triggerOn = true; insertLost = false; verifyFails = false; insertDone = false; hook = null; hookUpdate = null; dbWrites = 0; errors = [];
 };
 const as = (role: string | null) => { if (!role) { state.sessionUser = null; return; } state.sessionUser = ACTOR; rows.find((r) => r.supabase_user_id === ACTOR)!.role = role; };
 const find = (id: string) => rows.find((r) => r.supabase_user_id === id);
@@ -52,6 +53,7 @@ function builder(table: string): any {
     b.select = () => b;
     b.order = () => b; b.limit = (n: number) => { lim = n; return b; };
     b.eq = (c: string, v: any) => { filters.push((r) => r[c] === v); return b; };
+    b.is = (c: string, v: null) => { filters.push((r) => (r[c] ?? null) === v); return b; };
     b.neq = (c: string, v: any) => { filters.push((r) => r[c] != null && r[c] !== v); return b; };
     b.ilike = (c: string, v: string) => { const re = likeToRe(v); filters.push((r) => re.test(String(r[c] ?? ""))); return b; };
     b.update = (p: Row) => { op = "update"; payload = p; return b; };
@@ -62,7 +64,7 @@ function builder(table: string): any {
         if (table !== "hostal_users") return { data: [], error: null };
         if (op === "select" && verifyFails && insertDone) return { data: null, error: { message: "boom" } };
         if (op !== "select" && dbFail[op]) return { data: null, error: dbFail[op] };
-        if (op === "update" || op === "delete") { if (hook) { const h = hook; hook = null; await h(); } }
+        if (op === "update" || op === "delete") { if (hook) { const h = hook; hook = null; await h(); } else if (hookUpdate && op === "update") { const h = hookUpdate; hookUpdate = null; await h(); } }
         const m = rows.filter((r) => filters.every((f) => f(r)));
         if (op === "update" || op === "delete") {
             if (triggerOn) {
@@ -351,6 +353,58 @@ test("PATCH/DELETE intercalados: si la membresía se retira entre la lectura y l
     let d2: Response | undefined; hook = async () => { d2 = await DELETE(req("DELETE"), ctx(R)); };
     const d1 = await DELETE(req("DELETE"), ctx(R));
     assert.deepEqual([d2!.status, d1.status].sort(), [200, 404]);
+});
+
+// ───────────── Condiciones optimistas completas (33C) ─────────────
+test("PATCH: el nombre modificado también está condicionado; un campo no modificado no genera falsos conflictos", async () => {
+    const [, { PATCH }] = await routes(); seed(user(R, "recepcion", { full_name: "Original" })); as("superadmin");
+    let p2: Response | undefined;
+    hook = async () => { p2 = await PATCH(req("PATCH", { full_name: "Cambio B" }), ctx(R)); };
+    const p1 = await PATCH(req("PATCH", { full_name: "Cambio A" }), ctx(R));
+    assert.equal(p2!.status, 200); assert.equal(p1.status, 409);
+    assert.equal(find(R)!.full_name, "Cambio B", "el nombre posterior no se pisa");
+    // solo rol: un cambio concurrente del nombre (campo no modificado por esta solicitud) no lo sobrescribe ni lo bloquea
+    seed(user(R, "recepcion", { full_name: "Original" })); as("superadmin");
+    hook = () => { find(R)!.full_name = "Nombre concurrente"; };
+    const p3 = await PATCH(req("PATCH", { role: "housekeeping" }), ctx(R));
+    assert.equal(p3.status, 200); assert.equal(find(R)!.role, "housekeeping"); assert.equal(find(R)!.full_name, "Nombre concurrente");
+    assert.equal(authCalls.length, 0);
+});
+
+test("DELETE: si la membresía leída cambió (rol/estado) o fue reemplazada por otra fila, 409 sin eliminar ni sobrescribir", async () => {
+    const [, { DELETE }] = await routes(); seed(user(R, "recepcion")); as("superadmin");
+    hook = () => { find(R)!.role = "housekeeping"; };
+    let r = await DELETE(req("DELETE"), ctx(R)); assert.equal(r.status, 409);
+    assert.equal(find(R)!.role, "housekeeping", "la modificación posterior se conserva"); await noSecrets(r);
+    // la fila fue retirada y se re-creó una membresía NUEVA (otra fila `id`) con el mismo supabase_user_id
+    seed(user(R, "recepcion")); as("superadmin");
+    hook = () => { rows = rows.filter((x) => x.supabase_user_id !== R); rows.push(user(R, "recepcion", { full_name: "Nueva membresía" })); };
+    r = await DELETE(req("DELETE"), ctx(R)); assert.equal(r.status, 409);
+    assert.equal(find(R)!.full_name, "Nueva membresía", "la membresía nueva no se elimina");
+    // desactivación concurrente previa
+    seed(user(R, "recepcion")); as("superadmin");
+    hook = () => { find(R)!.is_active = false; };
+    assert.equal((await DELETE(req("DELETE"), ctx(R))).status, 409);
+    assert.equal(authCalls.length, 0);
+});
+
+test("DELETE con FK: la desactivación solo afecta a la membresía leída (409 si cambió o se reemplazó; 404 si ya no existe)", async () => {
+    const [, { DELETE }] = await routes();
+    // rol cambiado entre el borrado fallido (FK) y la desactivación
+    seed(user(R, "recepcion")); as("superadmin"); triggerOn = false; fkRefs.add(R);
+    hookUpdate = () => { find(R)!.role = "housekeeping"; };
+    let r = await DELETE(req("DELETE"), ctx(R)); assert.equal(r.status, 409);
+    assert.equal(find(R)!.is_active, true, "no se desactivó una membresía modificada"); assert.equal(find(R)!.role, "housekeeping");
+    // fila reemplazada por una membresía nueva (otra fila id)
+    seed(user(R, "recepcion")); as("superadmin"); triggerOn = false; fkRefs.add(R);
+    hookUpdate = () => { const old = find(R)!; rows = rows.filter((x) => x !== old); rows.push(user(R, "recepcion", { full_name: "Nueva" })); };
+    r = await DELETE(req("DELETE"), ctx(R)); assert.equal(r.status, 409);
+    assert.equal(find(R)!.is_active, true, "la membresía nueva sigue activa");
+    // retirada por completo entre tanto
+    seed(user(R, "recepcion")); as("superadmin"); triggerOn = false; fkRefs.add(R);
+    hookUpdate = () => { rows = rows.filter((x) => x.supabase_user_id !== R); };
+    r = await DELETE(req("DELETE"), ctx(R)); assert.equal(r.status, 404);
+    assert.equal(authCalls.length, 0);
 });
 
 // ───────────── ALTA: duplicados, compensación y resultado incierto ─────────────

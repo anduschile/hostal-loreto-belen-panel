@@ -15,11 +15,21 @@ const CHANGED = "El usuario fue modificado o eliminado por otra solicitud. Recar
 async function readUser(id: string) {
     const { data, error } = await supabaseAdmin
         .from("hostal_users")
-        .select("supabase_user_id, role, is_active")
+        .select("id, supabase_user_id, role, is_active, full_name")
         .eq("supabase_user_id", id)
         .maybeSingle();
     if (error) throw error;
-    return data as { supabase_user_id: string; role: string; is_active: boolean } | null;
+    return data as Membership | null;
+}
+
+type Membership = { id: number; supabase_user_id: string; role: string; is_active: boolean; full_name: string | null };
+
+// Condiciones optimistas: la escritura solo procede si la MEMBRESÍA sigue siendo la leída (misma fila `id`, mismo rol y
+// estado y —cuando se modifican— el mismo nombre). `.is()` para NULL porque `.eq(col, null)` nunca coincide en SQL.
+function sameMembership<Q extends { eq: (c: string, v: any) => Q; is: (c: string, v: null) => Q }>(q: Q, m: Membership, withName: boolean): Q {
+    let r = q.eq("id", m.id).eq("supabase_user_id", m.supabase_user_id).eq("role", m.role).eq("is_active", m.is_active);
+    if (withName) r = m.full_name === null ? r.is("full_name", null) : r.eq("full_name", m.full_name);
+    return r;
 }
 
 // PATCH: nombre y/o rol dentro del hostal. ID = supabase_user_id (UUID). Una sola escritura condicionada; sin reversiones.
@@ -43,15 +53,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         const demoting = current.role === "superadmin" && current.is_active && d.role !== undefined && d.role !== "superadmin";
         if (demoting && !(await hasOtherActiveSuperadmin(id))) return fail(409, LAST_SUPERADMIN_MSG);
 
-        // Una escritura condicionada al rol y estado leídos: un cambio concurrente de rol/estado (o el borrado de la
-        // membresía) no se pisa, y nunca se restauran valores antiguos.
-        const { data: updated, error } = await supabaseAdmin
-            .from("hostal_users")
-            .update({ ...d, updated_at: new Date().toISOString() })
-            .eq("supabase_user_id", id)
-            .eq("role", current.role)
-            .eq("is_active", current.is_active)
-            .select("supabase_user_id");
+        // Una escritura condicionada a la membresía leída (fila, rol, estado y, si se modifica, el nombre): un cambio
+        // concurrente de cualquiera de esos campos, o el borrado de la membresía, no se pisa y nunca se restauran valores.
+        const { data: updated, error } = await sameMembership(
+            supabaseAdmin.from("hostal_users").update({ ...d, updated_at: new Date().toISOString() }) as any,
+            current,
+            d.full_name !== undefined,
+        ).select("supabase_user_id");
         if (error) {
             if (isLastSuperadminDbError(error)) return fail(409, LAST_SUPERADMIN_MSG);
             throw error;
@@ -81,25 +89,30 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
         if (current.role === "superadmin" && current.is_active && !(await hasOtherActiveSuperadmin(id))) return fail(409, LAST_SUPERADMIN_MSG);
 
-        const { data: gone, error: delError } = await supabaseAdmin.from("hostal_users").delete().eq("supabase_user_id", id).select("supabase_user_id");
+        // Solo se elimina LA MEMBRESÍA LEÍDA (misma fila, rol y estado). Si cambió concurrentemente → 409 sin pisar nada.
+        const { data: gone, error: delError } = await sameMembership(supabaseAdmin.from("hostal_users").delete() as any, current, false).select("supabase_user_id");
         if (!delError) {
-            if (!gone || gone.length === 0) return fail(404, NOT_FOUND); // ya la había retirado otra solicitud
+            if (!gone || gone.length === 0) {
+                // 0 filas: o ya la retiró otra solicitud (404) o fue modificada tras la lectura (409).
+                return (await readUser(id)) ? fail(409, CHANGED) : fail(404, NOT_FOUND);
+            }
             return NextResponse.json({ success: true, mode: "removed", message: "Acceso al hostal retirado. La cuenta global de acceso no se modificó." });
         }
         if (isLastSuperadminDbError(delError)) return fail(409, LAST_SUPERADMIN_MSG);
         if (!isFkViolation(delError)) throw delError;
 
         // La fila tiene registros asociados: se conserva desactivada (sin acceso al hostal, historial intacto).
-        const { data: off, error: offError } = await supabaseAdmin
-            .from("hostal_users")
-            .update({ is_active: false, updated_at: new Date().toISOString() })
-            .eq("supabase_user_id", id)
-            .select("supabase_user_id");
+        // Misma condición que la eliminación: no se desactiva una membresía que cambió (o fue retirada/reemplazada) entre tanto.
+        const { data: off, error: offError } = await sameMembership(
+            supabaseAdmin.from("hostal_users").update({ is_active: false, updated_at: new Date().toISOString() }) as any,
+            current,
+            false,
+        ).select("supabase_user_id");
         if (offError) {
             if (isLastSuperadminDbError(offError)) return fail(409, LAST_SUPERADMIN_MSG);
             throw offError;
         }
-        if (!off || off.length === 0) return fail(409, CHANGED);
+        if (!off || off.length === 0) return (await readUser(id)) ? fail(409, CHANGED) : fail(404, NOT_FOUND);
         return NextResponse.json({ success: true, mode: "deactivated", message: "El usuario tiene registros asociados: se conservó desactivado, sin acceso al hostal. La cuenta global de acceso no se modificó." });
     } catch (error: any) {
         console.error("users DELETE:", error?.message);

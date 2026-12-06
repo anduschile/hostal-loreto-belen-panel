@@ -104,6 +104,39 @@ check(q("select (not has_function_privilege('anon',p.oid,'execute') and not has_
 file(join(dir, "62_seg05_ultimo_superadmin.sql"), "trigger: casos secuenciales, masivos, RLS y privilegios", { expectChecks: true });
 file(mig, "la migración es idempotente: segunda ejecución");
 
+// ── INSTALACIÓN CONCURRENTE (dos sesiones): la migración bloquea las escrituras antes de comprobar la precondición ──
+const migSql = readFileSync(mig, "utf8");
+const trgCount = () => q("select count(*) from pg_trigger where tgname like 'hostal_users_guard%'");
+const uninstall = () => { const r = psqlSync(dbName, ["-f", rb]); if (r.status !== 0) fail("rollback previo a la prueba de instalación falló: " + r.stderr); };
+// (a) un escritor retira al ÚNICO superadmin y aún no confirma; la migración debe ESPERAR y, al confirmar, ver 0 → abortar sin cambios
+uninstall(); reset(1);
+{
+    const [w, m] = await Promise.all([session("W", `begin; update hostal_users set role='recepcion' where id=1; select pg_sleep(2); commit;`, 0), session("M", migSql, 600)]);
+    check(m.code !== 0 && /precondición no cumplida/.test(m.err), "instalación concurrente (a): el escritor ya confirmado deja 0 superadmins → la migración aborta por la precondición (no se cuela entre comprobación e instalación)");
+    check(trgCount() === "0" && supers() === 0 && w.code === 0, "instalación concurrente (a): no quedó ningún trigger y el escritor se confirmó sin errores");
+    check(m.ms >= 1000, `instalación concurrente (a): la migración esperó al escritor (${m.ms} ms)`);
+}
+// (b) contención más larga que lock_timeout (5 s): aborta sin cambios
+uninstall(); reset(2);
+{
+    const [w, m] = await Promise.all([session("W", `begin; update hostal_users set full_name='Contención' where id=2; select pg_sleep(7); commit;`, 0), session("M", migSql, 500)]);
+    check(m.code !== 0 && /lock timeout|canceling statement due to lock timeout/i.test(m.err), "instalación concurrente (b): con contención > lock_timeout la migración aborta (lock timeout)");
+    check(trgCount() === "0" && q("select count(*) from pg_proc where proname like 'hostal_guard_%'") === "0", "instalación concurrente (b): abortó sin dejar triggers ni funciones");
+    check(m.ms < 6500 && w.code === 0, `instalación concurrente (b): abortó a los ~5 s (${m.ms} ms) y el escritor no se vio afectado`);
+}
+// (c) un escritor llega MIENTRAS la migración retiene el bloqueo: espera y, al instalarse el trigger, queda sujeto a él
+uninstall(); reset(1);
+{
+    const slowMig = migSql.replace(/commit;\s*$/i, "select pg_sleep(2);\ncommit;");
+    check(slowMig !== migSql, "instalación concurrente (c): la migración se pudo alargar para la prueba");
+    const [m, w] = await Promise.all([session("M", slowMig, 0), session("W", `update hostal_users set role='recepcion' where id=1;`, 800)]);
+    check(m.code === 0 && trgCount() === "2", "instalación concurrente (c): la migración se instaló correctamente");
+    check(w.code !== 0 && /ultimo_superadmin/.test(w.err) && supers() === 1, "instalación concurrente (c): el escritor que esperó el bloqueo queda sujeto al trigger recién instalado (sigue 1 superadmin)");
+    check(w.ms >= 800, `instalación concurrente (c): el escritor esperó el bloqueo de la migración (${w.ms} ms)`);
+}
+// dejar la protección instalada para las pruebas siguientes
+uninstall(); reset(2); file(mig, "migración reinstalada tras las pruebas de instalación concurrente");
+
 // ── CONCURRENCIA REAL (dos sesiones psql) en READ COMMITTED: la primera retiene su transacción 2 s antes de confirmar ──
 const begin = (lvl) => lvl === "rc" ? "begin;" : `begin isolation level ${lvl === "rr" ? "repeatable read" : "serializable"};`;
 const scenarios = [

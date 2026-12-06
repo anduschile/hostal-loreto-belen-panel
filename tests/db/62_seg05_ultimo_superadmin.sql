@@ -61,6 +61,13 @@ select pg_temp.ok((select count(*) from hostal_users where role='superadmin' and
 select pg_temp.fails($$update hostal_users set role='recepcion' where role='superadmin'$$, 'ultimo_superadmin', 'UPDATE masivo que degradaría a TODOS → rechazado');
 select pg_temp.ok((select count(*) from hostal_users where role='superadmin' and is_active)=2, 'tras el UPDATE masivo rechazado siguen los 2');
 select pg_temp.fails($$truncate hostal_users$$, 'ultimo_superadmin', 'TRUNCATE con superadmins activos → rechazado');
+select pg_temp.ok((select count(*) from hostal_users)=2, 'tras el TRUNCATE rechazado siguen las 2 filas');
+-- TRUNCATE incondicional: también se rechaza aunque ya no hubiera ningún superadmin activo (sin depender de recuentos)
+alter table hostal_users disable trigger hostal_users_guard_last_superadmin;
+update hostal_users set role='recepcion' where role='superadmin';
+select pg_temp.fails($$truncate hostal_users$$, 'ultimo_superadmin', 'TRUNCATE sin superadmins activos → rechazado igualmente (incondicional)');
+update hostal_users set role='superadmin' where id in (1,10);
+alter table hostal_users enable trigger hostal_users_guard_last_superadmin;
 
 -- Con RLS: el recuento ignora las políticas del invocador (SECURITY DEFINER). El invocador solo ve su propia fila.
 alter table hostal_users enable row level security;
