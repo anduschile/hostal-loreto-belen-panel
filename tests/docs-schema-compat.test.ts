@@ -81,7 +81,13 @@ test("el código no fija nombres de empresas ni usa tareas programadas; la confi
         // la única actualización periódica es la sencilla del navegador mientras la página está abierta (nada en el servidor)
         if (!/DocControlLive\.tsx$/.test(f)) assert.doesNotMatch(s, /setInterval/i, `${f}: temporizador fuera del componente de actualización`);
     }
-    assert.ok(!existsSync(join(root, "vercel.json")), "sin vercel.json (sin cron)");
+    // sin tareas programadas: se admite vercel.json (p. ej. la protección de despliegue de SEG-04), pero sin `crons`
+    const vercelPath = join(root, "vercel.json");
+    if (existsSync(vercelPath)) {
+        const vj = JSON.parse(readFileSync(vercelPath, "utf8"));
+        assert.equal("crons" in vj, false, "vercel.json no debe declarar crons");
+        assert.equal(vj.git?.deploymentEnabled?.["fix/seg-04-validacion-payloads"], false, "se conserva la protección de despliegue de SEG-04");
+    }
     assert.doesNotMatch(SQL, /pg_cron|cron\.schedule/i);
     for (const col of ["company_id"]) assert.match(SQL, new RegExp(`${col}\\s+bigint`));
     assert.doesNotMatch(SQL, /where\s+(c\.)?name\s*(=|ilike|like)|lower\(\s*(c\.)?name\s*\)/i, "ninguna regla consulta empresas por nombre");

@@ -13,6 +13,7 @@ type LocalUser = {
   email: string;
   full_name: string;
   role: string;
+  is_active?: boolean;
   created_at: string;
 };
 
@@ -80,7 +81,7 @@ export default function UsersPage() {
   };
 
   const handleDelete = async (userId: string) => {
-    if (!confirm("¿Seguro que deseas eliminar este usuario? Esta acción es irreversible.")) return;
+    if (!confirm("¿Retirar el acceso de este usuario al hostal? La cuenta global de acceso (compartida con otras aplicaciones) no se elimina.")) return;
 
     try {
       const res = await fetch(`/api/users/${userId}`, { method: "DELETE" });
@@ -88,7 +89,8 @@ export default function UsersPage() {
         const err = await res.json();
         throw new Error(err.error || "Error al eliminar");
       }
-      toast.success("Usuario eliminado.");
+      const done = await res.json().catch(() => ({}));
+      toast.success(done.message || "Acceso al hostal retirado.");
       fetchUsers();
     } catch (error: any) {
       toast.error(error.message);
@@ -109,7 +111,10 @@ export default function UsersPage() {
             role: formData.role,
           }),
         });
-        if (!res.ok) throw new Error("Error al actualizar");
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || "Error al actualizar");
+        }
         toast.success("Usuario actualizado.");
       } else {
         // Create
@@ -175,7 +180,7 @@ export default function UsersPage() {
             <tbody className="divide-y divide-gray-100">
               {users.map((u) => (
                 <tr key={u.id} className="hover:bg-gray-50 transition-colors">
-                  <td className="px-6 py-4 font-medium text-gray-900">{u.full_name}</td>
+                  <td className="px-6 py-4 font-medium text-gray-900">{u.full_name}{u.is_active === false && <span className="ml-2 text-xs font-normal text-red-600">(sin acceso)</span>}</td>
                   <td className="px-6 py-4 text-gray-500">{u.email}</td>
                   <td className="px-6 py-4">
                     <span className={`
