@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {SOURCE,TARGET,TABLES,SEQUENCES,connection,verifyToc,main} from './transfer-data.mjs';
+const toc=[...TABLES.map(n=>'TABLE DATA public '+n),...SEQUENCES.map(n=>'SEQUENCE SET public '+n)].map((v,i)=>i+'; 0 1 '+v+' postgres').join('\n');
+test('allowlist exacta de 20 tablas y 19 secuencias sin duplicados',()=>{assert.equal(new Set(TABLES).size,20);assert.equal(new Set(SEQUENCES).size,19);verifyToc('; comment\n'+toc)});
+test('TOC ajeno: Auth, Storage, otras apps y DDL rechazados',()=>{for(const x of ['TABLE DATA auth users','TABLE DATA storage objects','TABLE DATA public arcoiris_reservas','TABLE public hostal_users']) assert.throws(()=>verifyToc(toc+'\n99; 0 1 '+x+' postgres'));});
+test('TOC incompleto y duplicado rechazados',()=>{assert.throws(()=>verifyToc(toc.split('\n').slice(1).join('\n')));assert.throws(()=>verifyToc(toc+'\n'+toc.split('\n')[0]));});
+test('origen y destino no pueden intercambiarse',()=>{assert.throws(()=>connection('SOURCE',{LB34_SOURCE_HOST:'db.'+TARGET+'.supabase.co',LB34_SOURCE_USER:'postgres'}));assert.throws(()=>connection('TARGET',{LB34_TARGET_HOST:'db.'+SOURCE+'.supabase.co',LB34_TARGET_USER:'postgres'}));});
+test('pooler exige usuario de proyecto exacto y TLS verificado; no se heredan variables PG',()=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'lb34-unit-'));try{const p=path.join(d,'pass'),ca=path.join(d,'ca');fs.writeFileSync(p,'mock',{mode:0o600});fs.writeFileSync(ca,'mock');const e={LB34_SOURCE_HOST:'aws-0-us-east-1.pooler.supabase.com',LB34_SOURCE_USER:'postgres.'+SOURCE,LB34_SOURCE_PGPASSFILE:p,LB34_SSLROOTCERT:ca,PGPASSWORD:'must-not-leak',PGSERVICE:'bad',PGOPTIONS:'bad'};const c=connection('SOURCE',e);assert.equal(c.PGSSLMODE,'verify-full');assert.equal(c.PGOPTIONS,'-c default_transaction_read_only=on');assert.equal(c.PGPASSWORD,undefined);assert.equal(c.PGSERVICE,undefined);assert.throws(()=>connection('SOURCE',{...e,LB34_SOURCE_USER:'postgres.'+TARGET}));fs.chmodSync(p,0o644);assert.throws(()=>connection('SOURCE',e));}finally{fs.rmSync(d,{recursive:true,force:true})}});
+test('sin puerta explícita no se conecta',()=>{assert.throws(()=>main([]));assert.throws(()=>main(['restore','/tmp','EXPORTAR-LORETO-AUTORIZADO']));});
