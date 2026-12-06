@@ -1,7 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "fix/seg-04-validacion-payloads": false
+      "fix/seg-04-validacion-payloads": false,
+      "fix/seg-05-seguridad-usuarios": false
     }
   }
 }
