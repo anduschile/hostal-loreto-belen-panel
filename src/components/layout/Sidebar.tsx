@@ -18,6 +18,7 @@ import {
     BarChart3,
     Settings,
     SprayCan,
+    RefreshCw,
     Menu,
     X,
     LogOut,
@@ -37,6 +38,7 @@ const navItems: { label: string; href: PanelPage; icon: typeof Settings }[] = [
     { label: "Pagos", href: "/panel/pagos", icon: CreditCard },
     { label: "Menús", href: "/panel/menus", icon: UtensilsCrossed },
     { label: "Reportes", href: "/panel/reportes", icon: BarChart3 },
+    { label: "Calendarios OTA", href: "/panel/calendarios-externos", icon: RefreshCw },
     { label: "Housekeeping", href: "/panel/housekeeping", icon: SprayCan },
     { label: "Usuarios", href: "/panel/usuarios", icon: Settings },
 ];
@@ -107,7 +109,7 @@ export default function Sidebar() {
 
                         const isActive = item.href === "/panel"
                             ? pathname === "/panel" || pathname === "/panel/dashboard"
-                            : pathname.startsWith(item.href);
+                            : pathname === item.href || pathname.startsWith(item.href + "/"); // por segmento: /panel/calendario no debe activarse con /panel/calendarios-externos
 
                         return (
                             <Link

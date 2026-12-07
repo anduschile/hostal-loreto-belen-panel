@@ -1,6 +1,6 @@
 # Mejoras Pendientes — Sistema Hostal Loreto Belén
 
-**Última actualización:** 6 de diciembre 2026 (cierre documental de SEG-05 / Prompt 33D)
+**Última actualización:** 7 de diciembre 2026 (LB-35 sincronización iCal; rama local, sin push)
 **Contexto:** Consolidado de hallazgos durante la implementación del módulo de Gestión de Menús (alojamiento + comida para empresas convenio, caso inicial: Multiexport).
 
 ---
@@ -230,6 +230,12 @@ No verificable en SEG-01: plan de Supabase, respaldos (PITR) y pruebas de restau
 - **Ajustes 33C:** (1) migración con `READ COMMITTED` explícito, `lock_timeout = 5s` y `LOCK TABLE … SHARE ROW EXCLUSIVE` antes de la precondición; `TRUNCATE` rechazado incondicionalmente; regresión de instalación concurrente con dos sesiones PostgreSQL. (2) PATCH condiciona también `full_name` cuando se modifica; DELETE y su desactivación por FK condicionan a la membresía leída (fila `id`, rol, estado) → 409 si cambió, 404 si ya no existe. (3) `SEG-05_plan_aplicacion.md`: rollback seguro (conservar el trigger; no volver a una API que toque Auth global; bloquear la administración de usuarios si hay que retirar el trigger) y limitación de readmitir usuarios.
 - **Continuidad del proyecto (siguiente prioridad técnica tras cerrar H-06):** migrar Loreto Belén a una **instancia gratuita exclusiva de Supabase** (panel, web, datos, autenticación y almacenamiento), saliendo de la instancia compartida con otras aplicaciones. Formará parte del **Prompt 34**; **no iniciado**.
 - **Pendiente:** revisión independiente del código (este cierre revisa evidencias), autorización, respaldo y aplicación de la migración exclusivamente en producción antes de publicar la API, con verificaciones y smoke test; procedimiento administrativo de conciliación/limpieza de identidades (documentado, no automatizado); reactivar usuarios desactivados; fortalecer el mínimo de contraseña; H-11. Prompt 34 sigue como siguiente prioridad técnica. Esta continuidad solo actualiza documentación y crea un commit local.
+
+### 7.15. LB-35 — Sincronización iCal Booking/Airbnb (7-dic-2026; rama local `feature/lb35-ical-sync`; migración NO aplicada; función desactivada)
+- **Qué hay:** importación/exportación iCal por habitación y canal, bloqueos `blocked` con origen `ical:*` (la disponibilidad existente ya los respeta), anti-ciclo, duplicados por UID, cancelaciones, detección de conflictos, sincronización manual y programada, página `/panel/calendarios-externos`. Diseño y limitaciones: `docs/lb-35/LB35_sincronizacion_ical.md`.
+- **Seguridad:** anti-SSRF (allowlist, resolución verificada, redirecciones, tiempo/tamaño), URLs y tokens solo en servidor, exportación sin datos personales, bandera `LB_ICAL_SYNC=1` más calendarios inactivos por omisión.
+- **Pruebas:** `npm test` 456/456; `npm run test:db-ical` 151/151 en PostgreSQL local descartable. Sin red, reservas reales ni correos.
+- **Pendiente / bloqueos reales:** (1) decidir con el hostal si cada canal publica un anuncio por habitación o por categoría (no implementado el cupo por categoría); (2) la fuente de `hostal_public_availability` no está versionada: validar la migración contra las definiciones de producción en un proyecto de ensayo; (3) restricciones reales de `hostal_reservations` sin verificar; (4) URLs reales, host del cron (Vercel Pro / GitHub Actions / cron-job.org) y variables `ICAL_CRON_TOKEN`; (5) aplicar la migración al proyecto independiente `uwvwxrjmbmpxvmjfltvr` solo tras lo anterior; (6) alertas de conflicto por correo no implementadas (solo visuales).
 
 ---
 

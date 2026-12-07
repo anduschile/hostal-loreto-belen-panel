@@ -83,6 +83,21 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
             continue;
         }
+        // LB-35: sincronización iCal. db.ts crea el cliente de SERVIDOR; sync.ts lo recibe inyectado (RPC propias hostal_ical_*, solo service_role).
+        if (rel === "lib/ical/db.ts") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
+        if (/^app\/api\/(ical\/|public\/ical)/.test(rel)) { // rutas iCal: llegan a la base solo a través del adaptador de servidor lib/ical/db.ts
+            assert.match(src, /from "@\/lib\/ical\/db"/, `.rpc() sin el adaptador de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
+        if (rel === "lib/ical/sync.ts") {
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY|createClient/);
+            continue;
+        }
         assert.ok(rel.startsWith("app/api/public/"), `.rpc() fuera de la API pública: ${rel}`);
         assert.match(src, /@\/lib\/supabase\/server/, `.rpc() sin cliente de servidor: ${rel}`);
         assert.doesNotMatch(src, /"use client"/);
