@@ -6,6 +6,7 @@ import { CalendarData, CalendarReservation } from "@/lib/data/calendar";
 import CalendarExternalCell from "./CalendarExternalCell";
 import { EXTERNAL_ROOM_ID } from "@/lib/data/calendar";
 import ReservationBlock from "./ReservationBlock";
+import { reservationMovability, MOVE_REASON_TEXT, type MoveReason } from "@/lib/reservations/move";
 
 type ViewMode = "day" | "week";
 
@@ -17,6 +18,12 @@ type Props = {
     end: Date;
     onReservationClick: (res: CalendarReservation) => void;
     onEmptyClick: (room: { id: number }, date: Date) => void;
+    /** LB-36: arrastre de reservas entre habitaciones. */
+    drag?: { reservationId: number; fromRoomId: number; options: Map<number, { ok: boolean; reason?: MoveReason }> | null } | null;
+    onDragStartMove?: (res: CalendarReservation) => void;
+    onDragEndMove?: () => void;
+    onDropOnRoom?: (res: CalendarReservation, roomId: number) => void;
+    onMoveClick?: (res: CalendarReservation) => void;
 };
 
 export default function CalendarTimelineView({
@@ -27,6 +34,11 @@ export default function CalendarTimelineView({
     end,
     onReservationClick,
     onEmptyClick,
+    drag,
+    onDragStartMove,
+    onDragEndMove,
+    onDropOnRoom,
+    onMoveClick,
 }: Props) {
     const rooms = data.rooms;
     const reservations = data.reservations;
@@ -96,10 +108,33 @@ export default function CalendarTimelineView({
                         {rooms.map((room) => {
                             const isExternal = room.id === EXTERNAL_ROOM_ID;
 
+                            // LB-36: estado de la fila como destino del arrastre
+                            const opt = drag && !isExternal ? drag.options?.get(room.id) : undefined;
+                            const isSource = !!drag && room.id === drag.fromRoomId;
+                            const dropState: "none" | "source" | "ok" | "blocked" | "pending" =
+                                !drag || isExternal ? "none" : isSource ? "source" : !drag.options ? "pending" : opt?.ok ? "ok" : "blocked";
+                            const dropClasses =
+                                dropState === "ok" ? "bg-emerald-50 ring-2 ring-inset ring-emerald-400"
+                                : dropState === "blocked" ? "bg-red-50/70 ring-1 ring-inset ring-red-300 opacity-70"
+                                : dropState === "source" ? "ring-2 ring-inset ring-slate-300"
+                                : "";
+
                             return (
                                 <div
                                     key={room.id}
-                                    className={`flex border-b ${isExternal ? 'min-h-[140px]' : 'min-h-[70px]'} relative group hover:bg-gray-50 transition-colors`}
+                                    data-room-id={room.id}
+                                    data-drop-state={dropState}
+                                    title={dropState === "blocked" && opt?.reason ? MOVE_REASON_TEXT[opt.reason] : undefined}
+                                    onDragOver={drag && !isExternal && dropState !== "source" ? (e) => {
+                                        e.preventDefault();
+                                        e.dataTransfer.dropEffect = dropState === "blocked" ? "none" : "move";
+                                    } : undefined}
+                                    onDrop={drag && !isExternal ? (e) => {
+                                        e.preventDefault();
+                                        const res = reservations.find((r) => r.id === drag.reservationId);
+                                        if (res && dropState !== "source") onDropOnRoom?.(res, room.id);
+                                    } : undefined}
+                                    className={`flex border-b ${isExternal ? 'min-h-[140px]' : 'min-h-[70px]'} relative group hover:bg-gray-50 transition-colors ${dropClasses}`}
                                 >
                                     {/* 
                                         COLUMNA IZQUIERDA: DATOS HABITACIÓN (Sticky Left)
@@ -212,6 +247,11 @@ export default function CalendarTimelineView({
                                                             reservation={res}
                                                             onClick={() => onReservationClick(res)}
                                                             viewMode={viewMode}
+                                                            movable={!!onDragStartMove && reservationMovability({ ...res, room_id: res.room_id }).ok}
+                                                            isDragging={drag?.reservationId === res.id}
+                                                            onDragStartMove={onDragStartMove}
+                                                            onDragEndMove={onDragEndMove}
+                                                            onMoveClick={onMoveClick}
                                                         />
                                                     </div>
                                                 );

@@ -32,7 +32,7 @@ export default async function CalendarPage(props: {
   ]);
 
   return (
-    <div className="p-4 h-full bg-gray-50 flex flex-col">
+    <div className="p-4 h-full min-w-0 bg-gray-50 flex flex-col">
       <CalendarWrapper
         initialData={data}
         masterRooms={detailedRooms}

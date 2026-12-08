@@ -186,6 +186,8 @@ const EXPECT: Record<string, string> = {
     "POST reservations/[id]/send-confirmation": "reservations:send",
     "POST reservations/[id]/send-voucher": "reservations:send",
     "PATCH reservations/[id]/status": "reservations:write",
+    "GET reservations/[id]/move": "reservations:write",
+    "POST reservations/[id]/move": "reservations:write",
     "GET reservations/[id]/voucher": "reservations:read",
     "POST rooms": "rooms:write",
     "PUT rooms": "rooms:write",
