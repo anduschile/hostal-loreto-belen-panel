@@ -304,3 +304,62 @@ test("conflictos: devuelve lo que informa la base, sin datos personales en las c
     rpcData.hostal_ical_conflicts = { error: { message: "boom" } };
     assert.equal((await conflicts.GET()).status, 500);
 });
+
+// ───────────── LB-35 (35A): guarda de frescura en la web pública y URL duplicada ─────────────
+const AVAIL = [{ room_type: "doble", rooms_available: 2, max_adults: 3 }, { room_type: "triple", rooms_available: 1, max_adults: 4 }];
+const FRESH = new Date(Date.now() - 10 * 60_000).toISOString();
+const STALE = new Date(Date.now() - 6 * 3_600_000).toISOString();
+const availReq = () => new Request("https://hostal.example.invalid/api/public/availability?check_in=2027-02-10&check_out=2027-02-12");
+const reqBody = { check_in: "2027-02-10", check_out: "2027-02-12", room_type: "doble", adults: 2, children: 0, full_name: "Persona Ficticia", email: "ficticia@example.invalid" };
+const postReq = () => new Request("https://hostal.example.invalid/api/public/reservation-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reqBody) });
+const CREATED = { data: [{ out_reservation_id: 1, out_code: "W1", out_hold_expires_at: new Date(Date.now() + 3_600_000).toISOString() }], error: null };
+
+test("web pública: con la función apagada no se consulta ningún calendario y todo sigue igual", async () => {
+    rpcData.hostal_public_availability = AVAIL;
+    const r = await (await load("public/availability/route.ts")).GET(availReq());
+    const j = await r.json();
+    assert.deepEqual(j.types.map((t: any) => [t.type, t.available, t.verify]), [["doble", true, undefined], ["triple", true, undefined]]);
+});
+
+test("web pública: calendario desactualizado -> su tipo no se afirma disponible (verify) y los demás sí", async () => {
+    ON(); rpcData.hostal_public_availability = AVAIL;
+    tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: STALE }];
+    tables.hostal_rooms = [{ id: 7, room_type: "doble" }];
+    const j = await (await (await load("public/availability/route.ts")).GET(availReq())).json();
+    assert.deepEqual(j.types.map((t: any) => [t.type, t.available, t.verify]), [["doble", false, true], ["triple", true, undefined]]);
+});
+
+test("web pública: calendarios al día -> disponibilidad normal", async () => {
+    ON(); rpcData.hostal_public_availability = AVAIL;
+    tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: FRESH }];
+    const j = await (await (await load("public/availability/route.ts")).GET(availReq())).json();
+    assert.ok(j.types.every((t: any) => t.available === true && t.verify === undefined));
+});
+
+test("solicitud web: tipo con calendario desactualizado -> 503 y NO se crea la solicitud", async () => {
+    ON(); rpcData.hostal_public_create_request = CREATED;
+    tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: null }];
+    tables.hostal_rooms = [{ id: 7, room_type: "doble" }];
+    const r = await (await load("public/reservation-requests/route.ts")).POST(postReq());
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).error, "disponibilidad_no_verificable");
+    assert.ok(!calls.some((c) => c.kind === "rpc" && c.name === "hostal_public_create_request"));
+});
+
+test("solicitud web: calendarios al día -> se crea normalmente (201)", async () => {
+    ON(); rpcData.hostal_public_create_request = CREATED;
+    tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: FRESH }];
+    const r = await (await load("public/reservation-requests/route.ts")).POST(postReq());
+    assert.equal(r.status, 201);
+    assert.ok(calls.some((c) => c.kind === "rpc" && c.name === "hostal_public_create_request"));
+});
+
+test("URL de importación repetida en otra habitación -> 409 (un anuncio por habitación)", async () => {
+    ON(); as("superadmin");
+    tables.hostal_ical_calendars = [{ id: "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee", channel: "booking" }];
+    const r = await (await load("ical/calendars/[id]/route.ts")).PATCH(req("PATCH", { import_url: SECRET_IMPORT }), ctx({ id: CAL }));
+    assert.equal(r.status, 409);
+    const txt = await r.text();
+    assert.ok(!txt.includes("TOKEN-PRIVADO"));
+    assert.ok(!calls.some((c) => c.kind === "update"));
+});

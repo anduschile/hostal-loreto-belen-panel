@@ -4,7 +4,7 @@ import { requirePermission } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
 import { icalEnabled, cronToken, ICAL_CHANNELS } from "@/lib/ical/config";
 import { validateImportUrl, IcalFetchError } from "@/lib/ical/ssrf";
-import { CALENDAR_COLUMNS, listAdminData, publicBaseUrl, toClient, type CalendarRow } from "@/lib/ical/admin";
+import { CALENDAR_COLUMNS, importUrlInUse, listAdminData, publicBaseUrl, toClient, type CalendarRow } from "@/lib/ical/admin";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -51,6 +51,11 @@ export async function POST(req: Request) {
     const db = createClient();
     const room = await db.from("hostal_rooms").select("id").eq("id", room_id).maybeSingle();
     if (room.error || !room.data) return NextResponse.json({ ok: false, error: "Habitación inexistente" }, { status: 400 });
+    if (importUrl) {
+        const used = await importUrlInUse(db, importUrl);
+        if (used === "error") return NextResponse.json({ ok: false, error: "No se pudo verificar la URL" }, { status: 500 });
+        if (used) return NextResponse.json({ ok: false, error: "Esa URL ya está asignada a otra habitación: un anuncio por habitación, no por categoría" }, { status: 409 });
+    }
     const ins = await db.from("hostal_ical_calendars").insert({ room_id, channel, import_url: importUrl, is_active: false }).select(CALENDAR_COLUMNS).single();
     if (ins.error) {
         if (ins.error.code === "23505") return NextResponse.json({ ok: false, error: "Esa habitación ya tiene un calendario de ese canal" }, { status: 409 });

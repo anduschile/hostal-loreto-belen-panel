@@ -24,6 +24,13 @@ export function maskImportUrl(url: string | null): string | null {
     }
 }
 
+/** ¿Otro calendario ya usa esta misma URL de importación? (error típico: pegar el feed de una categoría en varias habitaciones). */
+export async function importUrlInUse(db: ReturnType<typeof createClient>, url: string, excludeId?: string): Promise<boolean | "error"> {
+    const r = await db.from("hostal_ical_calendars").select("id").eq("import_url", url);
+    if (r.error) return "error";
+    return ((r.data ?? []) as { id: string }[]).some((x) => x.id !== excludeId);
+}
+
 export function exportUrl(baseUrl: string, token: string): string {
     return `${baseUrl.replace(/\/+$/, "")}/api/public/ical/${token}.ics`;
 }

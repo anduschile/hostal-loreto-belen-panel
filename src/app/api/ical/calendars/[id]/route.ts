@@ -4,7 +4,7 @@ import { requirePermission } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
 import { icalEnabled } from "@/lib/ical/config";
 import { validateImportUrl, IcalFetchError } from "@/lib/ical/ssrf";
-import { CALENDAR_COLUMNS, newExportToken, publicBaseUrl, toClient, type CalendarRow } from "@/lib/ical/admin";
+import { CALENDAR_COLUMNS, importUrlInUse, newExportToken, publicBaseUrl, toClient, type CalendarRow } from "@/lib/ical/admin";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -42,6 +42,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
         if (u) {
             try { validateImportUrl(u, cur.data.channel); }
             catch (e) { return NextResponse.json({ ok: false, error: e instanceof IcalFetchError ? e.message : "URL inválida" }, { status: 400 }); }
+        }
+        if (u) {
+            const used = await importUrlInUse(db, u, id);
+            if (used === "error") return NextResponse.json({ ok: false, error: "No se pudo verificar la URL" }, { status: 500 });
+            if (used) return NextResponse.json({ ok: false, error: "Esa URL ya está asignada a otra habitación: un anuncio por habitación, no por categoría" }, { status: 409 });
         }
         patch.import_url = u;
         // Cambiar de URL reinicia el estado de la última sincronización (la anterior ya no corresponde a esta URL).

@@ -7,3 +7,8 @@
 - `tsc`: solo errores preexistentes. ESLint del código nuevo en `src`: limpio.
 - No se hizo ninguna petición de red real, reserva real ni envío de correo. Producción, Supabase remoto, Vercel y los worktrees LB-34/EMP/COT/seguridad no se tocaron.
 - Los Postgres de Windows (17/18) instalados no tienen `share/`, por eso se usó embedded-postgres.
+
+## 35A (8-dic-2026)
+- `npm test`: **469/469** (+13: `tests/ical-guard.test.ts` y 6 casos nuevos en `tests/ical-routes.test.ts`: guarda en disponibilidad y solicitudes, función apagada, falla cerrado, URL duplicada 409 sin filtrar la URL). ESLint de `src` y `tsc` sin errores en lo tocado.
+- BD (`test:db-ical`) no se repitió: 35A no modifica SQL. Última corrida aprobada: 151/151.
+- No se consultó el Supabase remoto (sin permiso del conector); la compatibilidad se contrastó con `docs/lb-34/esquema-selectivo.sql`.

@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { jsonWithCors, preflightResponse } from "@/lib/public-api/cors";
 import { mapDbError } from "@/lib/public-api/errors";
+import { checkFreshness, isUncertain } from "@/lib/ical/guard";
 import { AvailabilityQuerySchema, issueFields, nightsBetween } from "@/lib/public-api/schema";
 
 export const runtime = "nodejs";
@@ -43,11 +44,17 @@ export async function GET(req: Request) {
         }
 
         const rows = (data ?? []) as { room_type: string; rooms_available: number; max_adults: number }[];
-        const types = rows.map((r) => ({
-            type: r.room_type,
-            available: Number(r.rooms_available) > 0,
-            max_guests: Number(r.max_adults),
-        }));
+        // LB-35: si la ocupación importada de Booking/Airbnb no está verificada, no se afirma disponibilidad (verify=true).
+        const fresh = await checkFreshness(createClient());
+        const types = rows.map((r) => {
+            const uncertain = isUncertain(fresh, r.room_type);
+            return {
+                type: r.room_type,
+                available: !uncertain && Number(r.rooms_available) > 0,
+                max_guests: Number(r.max_adults),
+                ...(uncertain ? { verify: true } : {}),
+            };
+        });
 
         return jsonWithCors(
             { check_in, check_out, nights: nightsBetween(check_in, check_out), types },
