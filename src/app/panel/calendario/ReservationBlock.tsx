@@ -3,13 +3,19 @@
 import { CalendarReservation } from "@/lib/data/calendar";
 import { formatCurrencyCLP } from "@/lib/formatters";
 import { useState, useRef } from "react";
-import { User, Building2, Clock, Banknote, FileText } from "lucide-react";
+import { User, Building2, Clock, Banknote, FileText, ArrowRightLeft } from "lucide-react";
 
 type Props = {
     reservation: CalendarReservation;
     style?: React.CSSProperties;
     onClick: (res: CalendarReservation) => void;
     viewMode?: "day" | "week" | "month";
+    /** LB-36: traslado entre habitaciones (solo en la vista de línea de tiempo). */
+    movable?: boolean;
+    isDragging?: boolean;
+    onDragStartMove?: (res: CalendarReservation) => void;
+    onDragEndMove?: () => void;
+    onMoveClick?: (res: CalendarReservation) => void;
 };
 
 // Modern SaaS Color Palette for Statuses
@@ -23,7 +29,7 @@ const STATUS_STYLES: Record<string, string> = {
     cancelled: "bg-gray-50 border-gray-400 text-gray-400 opacity-60 line-through border-l-2",
 };
 
-export default function ReservationBlock({ reservation, style, onClick, viewMode }: Props) {
+export default function ReservationBlock({ reservation, style, onClick, viewMode, movable, isDragging, onDragStartMove, onDragEndMove, onMoveClick }: Props) {
     const [hover, setHover] = useState(false);
     const [tooltipPos, setTooltipPos] = useState({ top: 0, left: 0 });
     const blockRef = useRef<HTMLDivElement>(null);
@@ -59,7 +65,15 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
     return (
         <div
             ref={blockRef}
-            className={`${style?.position === 'relative' ? 'relative w-full mb-1 min-h-[24px]' : 'absolute top-1 bottom-1'} rounded-r-md shadow-sm text-xs font-medium cursor-pointer transition-all duration-200 px-2 flex flex-col justify-center gap-0.5 z-10 overflow-hidden ${baseClasses} ${hover ? "z-30 shadow-lg -translate-y-0.5" : ""} ${overlapsWith.length > 0 ? "ring-2 ring-inset ring-red-500" : ""}`}
+            draggable={movable ? true : undefined}
+            onDragStart={movable ? (e) => {
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", String(reservation.id));
+                setHover(false);
+                onDragStartMove?.(reservation);
+            } : undefined}
+            onDragEnd={movable ? () => onDragEndMove?.() : undefined}
+            className={`group ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${isDragging ? "opacity-50" : ""} ${style?.position === 'relative' ? 'relative w-full mb-1 min-h-[24px]' : 'absolute top-1 bottom-1'} rounded-r-md shadow-sm text-xs font-medium cursor-pointer transition-all duration-200 px-2 flex flex-col justify-center gap-0.5 z-10 overflow-hidden ${baseClasses} ${hover ? "z-30 shadow-lg -translate-y-0.5" : ""} ${overlapsWith.length > 0 ? "ring-2 ring-inset ring-red-500" : ""}`}
             style={style || { position: 'relative', width: '100%', height: '100%' }}
             onClick={(e) => {
                 e.stopPropagation();
@@ -76,6 +90,21 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                 >
                     Solapada
                 </span>
+            )}
+
+            {/* --- TRASLADO (alternativa al arrastre: botón, visible siempre en pantallas táctiles) --- */}
+            {movable && onMoveClick && (
+                <button
+                    type="button"
+                    aria-label={`Trasladar reserva de ${reservation.guest_name} a otra habitación`}
+                    title="Trasladar a otra habitación"
+                    data-testid="move-reservation-btn"
+                    className="absolute bottom-0.5 left-0.5 z-20 flex h-6 w-6 items-center justify-center rounded bg-white/80 text-slate-700 shadow-sm border border-black/10 opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-white"
+                    draggable={false}
+                    onClick={(e) => { e.stopPropagation(); setHover(false); onMoveClick(reservation); }}
+                >
+                    <ArrowRightLeft size={12} />
+                </button>
             )}
 
             {/* --- CONTENT RENDER --- */}

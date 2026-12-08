@@ -61,7 +61,7 @@ export default function CalendarHeader({ currentDate, onDateChange, viewMode, on
 
             {/* TOP ROW */}
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center justify-center gap-2 md:gap-4">
                     <div className="flex items-center bg-gray-100 rounded-lg p-1">
                         <button onClick={handlePrev} className="p-1.5 hover:bg-white rounded-md text-gray-600">
                             <ChevronLeft size={18} />
@@ -77,7 +77,7 @@ export default function CalendarHeader({ currentDate, onDateChange, viewMode, on
                         </button>
                     </div>
 
-                    <h2 className="text-lg font-bold text-gray-800 capitalize min-w-[200px] flex items-center gap-2">
+                    <h2 className="text-base md:text-lg font-bold text-gray-800 capitalize md:min-w-[200px] flex items-center gap-2">
                         {loading && <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>}
                         {getTitle()}
                     </h2>
