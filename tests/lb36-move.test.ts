@@ -20,28 +20,28 @@ const base = (o: Partial<Row> = {}): Row => ({
     adults: 2, children: 0, notes: "Nota previa [Pago: efectivo]", guest_id: 99, company_id: 5, total_price: 120000, ...o,
 });
 
-function fakeDb(rows: Row[], hooks: { afterFirstConflictCheck?: () => void; failApply?: boolean } = {}) {
-    let conflictChecks = 0;
+// La base real se prueba en tests/db/run-lb37.mjs (PostgreSQL local). Aquí el RPC se simula con la misma regla para probar el mapeo del servicio.
+function fakeDb(rows: Row[], hooks: { beforeAtomic?: () => void; failApply?: boolean; missingFn?: boolean } = {}) {
     const writes: any[] = [];
     const deps: MoveDeps = {
         async getReservation(id) { const r = rows.find((x) => x.id === id); return r ? { ...r } : null; },
         async getRooms() { return rooms; },
         async findConflicts(q) {
-            conflictChecks++;
-            const out = findOverlaps(rows as any[], q).map((r: any) => ({ id: r.id, code: r.code ?? null, status: r.status, check_in: r.check_in, check_out: r.check_out, guest_name: "Huésped Ficticio" }));
-            if (conflictChecks === 1) hooks.afterFirstConflictCheck?.();
-            return out;
+            return findOverlaps(rows as any[], q).map((r: any) => ({ id: r.id, code: r.code ?? null, status: r.status, check_in: r.check_in, check_out: r.check_out, guest_name: "Huésped Ficticio" }));
         },
-        async applyMove(a) {
+        async atomicMove(a) {
+            if (hooks.missingFn) throw new Error("hostal_move_reservation: Could not find the function public.hostal_move_reservation in the schema cache");
             if (hooks.failApply) throw new Error("boom");
+            hooks.beforeAtomic?.();
             const r = rows.find((x) => x.id === a.id)!;
-            const ok = r.room_id === a.fromRoomId && r.check_in === a.checkIn && r.check_out === a.checkOut && r.status === a.status && (r.notes ?? null) === a.prevNotes;
-            if (!ok) return false;
-            writes.push({ room_id: a.toRoomId, notes: a.newNotes });
-            r.room_id = a.toRoomId; r.notes = a.newNotes;
-            return true;
+            if (r.room_id !== a.expected.room_id || r.check_in !== a.expected.check_in || r.check_out !== a.expected.check_out) return { ok: false, error: "reserva_modificada" };
+            const conflicts = findOverlaps(rows as any[], { room_id: a.toRoomId, check_in: r.check_in, check_out: r.check_out, exclude_id: r.id }) as any[];
+            if (conflicts.length) return { ok: false, error: "habitacion_ocupada", reason: "occupied", conflicts: conflicts.map((c) => ({ id: c.id, code: c.code ?? null, status: c.status, check_in: c.check_in, check_out: c.check_out, guest_name: null })) };
+            writes.push({ room_id: a.toRoomId, notes: a.note });
+            r.room_id = a.toRoomId; r.notes = r.notes ? `${r.notes}
+${a.note}` : a.note;
+            return { ok: true };
         },
-        async revertMove(a) { const r = rows.find((x) => x.id === a.id)!; if (r.room_id === a.toRoomId && r.notes === a.movedNotes) { r.room_id = a.fromRoomId; r.notes = a.prevNotes; } },
     };
     return { deps, writes };
 }
@@ -121,21 +121,32 @@ test("concurrencia 1: la reserva cambió entre que el usuario la vio y confirmó
     assert.equal(r.status, 409); assert.equal(r.error, "reserva_modificada"); assert.equal(writes.length, 0);
 });
 
-test("concurrencia 2: la reserva se modifica DESPUÉS de leerla (escritura condicional) -> no pisa el cambio", async () => {
+test("concurrencia 2: la reserva cambia de fechas DESPUÉS de leerla -> la base lo detecta y no escribe", async () => {
     const rows = [base()];
-    const { deps } = fakeDb(rows, { afterFirstConflictCheck: () => { rows[0].notes = "Nota editada por otra persona"; } });
+    const { deps, writes } = fakeDb(rows, { beforeAtomic: () => { rows[0].check_out = "2026-12-14"; } });
     const r: any = await moveReservation({ id: 10, toRoomId: 2, actor: "x" }, deps);
-    assert.equal(r.ok, false); assert.equal(r.error, "reserva_modificada");
-    assert.equal(rows[0].room_id, 1); assert.equal(rows[0].notes, "Nota editada por otra persona");
+    assert.equal(r.ok, false); assert.equal(r.status, 409); assert.equal(r.error, "reserva_modificada");
+    assert.equal(rows[0].room_id, 1); assert.equal(writes.length, 0);
 });
 
-test("concurrencia 3: otra reserva toma la habitación destino justo antes de escribir -> se revierte y se informa", async () => {
+test("concurrencia 3: otra reserva toma la habitación destino justo antes de escribir -> 409 con el conflicto, sin escribir", async () => {
     const rows = [base()];
-    const { deps } = fakeDb(rows, { afterFirstConflictCheck: () => { rows.push(base({ id: 20, code: "R20", room_id: 2, check_in: "2026-12-11", check_out: "2026-12-12" })); } });
+    const { deps, writes } = fakeDb(rows, { beforeAtomic: () => { rows.push(base({ id: 20, code: "R20", room_id: 2, check_in: "2026-12-11", check_out: "2026-12-12" })); } });
     const r: any = await moveReservation({ id: 10, toRoomId: 2, actor: "x" }, deps);
-    assert.equal(r.ok, false); assert.equal(r.error, "habitacion_ocupada");
-    assert.equal(rows[0].room_id, 1, "vuelve a la habitación original"); assert.equal(rows[0].notes, "Nota previa [Pago: efectivo]", "sin nota de traslado");
-    assert.equal(rows[1].room_id, 2);
+    assert.equal(r.ok, false); assert.equal(r.status, 409); assert.equal(r.error, "habitacion_ocupada"); assert.equal(r.conflicts[0].code, "R20");
+    assert.equal(rows[0].room_id, 1); assert.equal(rows[0].notes, "Nota previa [Pago: efectivo]"); assert.equal(writes.length, 0);
+});
+
+test("migración LB-36 sin aplicar: el traslado falla cerrado (503) y no escribe", async () => {
+    const rows = [base()];
+    const r: any = await moveReservation({ id: 10, toRoomId: 2, actor: "x" }, fakeDb(rows, { missingFn: true }).deps);
+    assert.equal(r.status, 503); assert.equal(r.error, "traslado_no_disponible"); assert.equal(rows[0].room_id, 1);
+});
+
+test("habitación con is_archived=true se rechaza aunque su estado sea 'disponible'", async () => {
+    const room = { id: 8, name: "108", status: "disponible", is_archived: true, capacity_adults: 4, capacity_children: 0 };
+    assert.equal(evaluateTarget(base(), room, false).reason, "room_archived");
+    assert.equal(evaluateTarget(base(), { ...room, is_archived: false }, false).ok, true);
 });
 
 test("falla de escritura: error 500 y la reserva queda donde estaba", async () => {

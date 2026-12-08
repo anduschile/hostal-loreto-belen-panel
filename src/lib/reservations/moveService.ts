@@ -2,11 +2,10 @@
 // Reutiliza la validación de disponibilidad existente (findConflicts de overlapGuard). Las dependencias se inyectan para poder probarlo
 // sin base real. Garantías:
 //  · solo se escribe room_id (+ una línea en las notas): fechas, tarifa, huésped, empresa, pagos, documentos y servicios no se tocan;
-//  · la escritura es CONDICIONAL al estado leído (misma habitación, fechas, estado y notas): si alguien modificó la reserva en medio, no escribe;
-//  · tras escribir se vuelve a verificar la habitación destino y, si una operación simultánea la ocupó, se revierte.
+//  · LB-37: la decisión final y la escritura son UNA transacción en la base (hostal_move_reservation), con el mismo candado que las solicitudes
+//    web y la importación iCal. Las validaciones de este archivo son para dar errores claros y para el selector; la autoridad es la base.
 
 import { createClient } from "@/lib/supabase/server";
-import { appendNote } from "./overlap";
 import { findConflicts, type OverlapConflict } from "./overlapGuard";
 import {
     buildMoveNote,
@@ -19,14 +18,16 @@ import {
 
 export type StoredMoveReservation = MoveReservation & { notes: string | null; code?: string | null };
 
+export type AtomicMoveResult =
+    | { ok: true }
+    | { ok: false; error: string; reason?: MoveReason; conflicts?: OverlapConflict[] };
+
 export type MoveDeps = {
     getReservation(id: number): Promise<StoredMoveReservation | null>;
     getRooms(): Promise<MoveRoom[]>;
     findConflicts(q: { room_id: number; check_in: string; check_out: string; exclude_id: number }): Promise<OverlapConflict[]>;
-    /** Escritura condicional. Devuelve true si actualizó exactamente la fila esperada. */
-    applyMove(a: { id: number; fromRoomId: number; toRoomId: number; checkIn: string; checkOut: string; status: string; prevNotes: string | null; newNotes: string }): Promise<boolean>;
-    /** Reversión condicional (solo si la reserva sigue en la habitación destino). */
-    revertMove(a: { id: number; fromRoomId: number; toRoomId: number; prevNotes: string | null; movedNotes: string }): Promise<void>;
+    /** Decisión + escritura atómicas (RPC hostal_move_reservation). Lanza si la base no responde. */
+    atomicMove(a: { id: number; toRoomId: number; expected: { room_id: number | null; check_in: string; check_out: string }; note: string }): Promise<AtomicMoveResult>;
 };
 
 const day = (s: string) => String(s).slice(0, 10);
@@ -92,44 +93,29 @@ export async function moveReservation(input: MoveInput, deps: MoveDeps): Promise
     const target = rooms.find((r) => Number(r.id) === Number(input.toRoomId));
     const from = rooms.find((r) => Number(r.id) === Number(res.room_id));
 
-    // Validación completa en el servidor (nunca se confía en lo que el cliente pintó de verde).
-    let conflicts: OverlapConflict[] = [];
+    // Validación previa (errores claros). Nunca se confía en lo que el cliente pintó de verde; la decisión final es de la base.
     const pre = evaluateTarget(res, target, false);
-    if (!pre.ok) return { ok: false, status: pre.reason === "room_not_found" ? 404 : 422, error: pre.reason, reason: pre.reason };
-    try {
-        conflicts = await deps.findConflicts({ room_id: Number(input.toRoomId), check_in: day(res.check_in), check_out: day(res.check_out), exclude_id: res.id });
-    } catch {
-        return { ok: false, status: 500, error: "No se pudo verificar la disponibilidad de la habitación" };
-    }
-    if (conflicts.length > 0) return { ok: false, status: 409, error: "habitacion_ocupada", reason: "occupied", conflicts };
+    if (!pre.ok) return { ok: false, status: pre.reason === "room_not_found" ? 404 : 422, error: pre.reason!, reason: pre.reason };
 
     const note = buildMoveNote(from?.name ?? `#${res.room_id}`, target!.name, input.actor, input.now);
-    const newNotes = appendNote(res.notes, note);
     const fromRoomId = Number(res.room_id);
     const toRoomId = Number(input.toRoomId);
 
-    let applied: boolean;
+    let out: AtomicMoveResult;
     try {
-        applied = await deps.applyMove({ id: res.id, fromRoomId, toRoomId, checkIn: res.check_in, checkOut: res.check_out, status: String(res.status), prevNotes: res.notes ?? null, newNotes });
-    } catch {
+        out = await deps.atomicMove({ id: res.id, toRoomId, expected: { room_id: fromRoomId, check_in: day(res.check_in), check_out: day(res.check_out) }, note });
+    } catch (e) {
+        const msg = (e as Error).message ?? "";
+        if (/hostal_move_reservation/i.test(msg) && /(could not find|does not exist|schema cache)/i.test(msg)) {
+            return { ok: false, status: 503, error: "traslado_no_disponible" }; // migración LB-36 aún no aplicada: falla cerrado
+        }
         return { ok: false, status: 500, error: "No se pudo guardar el traslado" };
     }
-    if (!applied) return { ok: false, status: 409, error: "reserva_modificada" };
-
-    // Operaciones simultáneas: se verifica de nuevo con la reserva ya en destino; si otra la ocupó, se revierte.
-    let after: OverlapConflict[] = [];
-    try {
-        after = await deps.findConflicts({ room_id: toRoomId, check_in: day(res.check_in), check_out: day(res.check_out), exclude_id: res.id });
-    } catch {
-        after = [{ id: -1, code: null, status: null, check_in: "", check_out: "", guest_name: null }]; // sin poder verificar: se revierte por seguridad
+    if (out.ok === false) {
+        const e = out as { error: string; reason?: MoveReason; conflicts?: OverlapConflict[] };
+        const status = e.error === "habitacion_ocupada" || e.error === "reserva_modificada" ? 409 : e.error === "not_found" || e.error === "room_not_found" ? 404 : 422;
+        return { ok: false, status, error: e.error, reason: e.reason, conflicts: e.conflicts };
     }
-    if (after.length > 0) {
-        try { await deps.revertMove({ id: res.id, fromRoomId, toRoomId, prevNotes: res.notes ?? null, movedNotes: newNotes }); } catch (e) {
-            console.error("[lb36] no se pudo revertir el traslado de la reserva", res.id, (e as Error).message);
-        }
-        return { ok: false, status: 409, error: "habitacion_ocupada", reason: "occupied", conflicts: after.filter((c) => c.id > 0) };
-    }
-
     return { ok: true, status: 200, data: { id: res.id, from_room_id: fromRoomId, to_room_id: toRoomId, check_in: day(res.check_in), check_out: day(res.check_out), note } };
 }
 
@@ -149,23 +135,19 @@ export function defaultMoveDeps(): MoveDeps {
             return (data as unknown as StoredMoveReservation | null) ?? null;
         },
         async getRooms() {
-            const { data, error } = await db().from("hostal_rooms").select("id, name, status, capacity_adults, capacity_children").order("sort_order", { ascending: true }).order("id", { ascending: true });
+            const { data, error } = await db().from("hostal_rooms").select("id, name, status, is_archived, capacity_adults, capacity_children").order("sort_order", { ascending: true }).order("id", { ascending: true });
             if (error) throw new Error(error.message);
             return (data ?? []) as MoveRoom[];
         },
         findConflicts,
-        async applyMove(a) {
-            let q = db().from("hostal_reservations").update({ room_id: a.toRoomId, notes: a.newNotes })
-                .eq("id", a.id).eq("room_id", a.fromRoomId).eq("check_in", a.checkIn).eq("check_out", a.checkOut).eq("status", a.status);
-            q = a.prevNotes === null ? q.is("notes", null) : q.eq("notes", a.prevNotes);
-            const { data, error } = await q.select("id");
-            if (error) throw new Error(error.message);
-            return (data ?? []).length === 1;
-        },
-        async revertMove(a) {
-            const { error } = await db().from("hostal_reservations").update({ room_id: a.fromRoomId, notes: a.prevNotes })
-                .eq("id", a.id).eq("room_id", a.toRoomId).eq("notes", a.movedNotes);
-            if (error) throw new Error(error.message);
+        async atomicMove(a) {
+            const { data, error } = await db().rpc("hostal_move_reservation", {
+                p_id: a.id, p_to_room: a.toRoomId, p_expected_room: a.expected.room_id, p_expected_in: a.expected.check_in, p_expected_out: a.expected.check_out, p_note: a.note,
+            });
+            if (error) throw new Error(`hostal_move_reservation: ${error.message}`);
+            const j = (data ?? {}) as { ok?: boolean; error?: string; reason?: MoveReason; conflicts?: { id: number; code: string | null; status: string | null; check_in: string; check_out: string; guest_name: string | null }[] };
+            if (j.ok === true) return { ok: true };
+            return { ok: false, error: j.error ?? "error", reason: j.reason, conflicts: j.conflicts?.map((c) => ({ ...c, check_in: String(c.check_in).slice(0, 10), check_out: String(c.check_out).slice(0, 10) })) };
         },
     };
 }

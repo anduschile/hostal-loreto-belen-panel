@@ -61,7 +61,8 @@ export default function MoveReservationDialog({ reservation, rooms, initialTarge
         return `${r.name} (${r.room_type}, cap. ${roomCapacity(r)})${suffix}`;
     };
 
-    const sortedRooms = useMemo(() => rooms, [rooms]);
+    // Las habitaciones archivadas no se ofrecen como destino.
+    const sortedRooms = useMemo(() => rooms.filter((r) => options?.get(r.id)?.reason !== "room_archived"), [rooms, options]);
 
     async function confirm() {
         if (!canConfirm || targetId === "") return;
@@ -82,6 +83,7 @@ export default function MoveReservationDialog({ reservation, rooms, initialTarge
                 onRollback();
                 const msg =
                     json.error === "habitacion_ocupada" ? "La habitación ya fue ocupada por otra reserva. No se realizó el traslado."
+                    : json.error === "traslado_no_disponible" ? "El traslado aún no está habilitado en el servidor. Avise a administración."
                     : json.error === "reserva_modificada" ? "La reserva cambió mientras tanto. Recargue el calendario e inténtelo de nuevo."
                     : json.reason ? MOVE_REASON_TEXT[json.reason as MoveReason] ?? json.error
                     : json.error || "No se pudo guardar el traslado";

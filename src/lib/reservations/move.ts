@@ -53,6 +53,7 @@ export type MoveRoom = {
     id: number;
     name: string;
     status?: string | null;
+    is_archived?: boolean | null;
     capacity_adults?: number | null;
     capacity_children?: number | null;
 };
@@ -97,7 +98,7 @@ export function evaluateTarget(
     if (!room) return { ok: false, reason: "room_not_found" };
     if (Number(room.id) === Number(r.room_id)) return { ok: false, reason: "same_room" };
     const st = norm(room.status);
-    if (ARCHIVED.includes(st)) return { ok: false, reason: "room_archived" };
+    if (room.is_archived === true || ARCHIVED.includes(st)) return { ok: false, reason: "room_archived" };
     if (OUT_OF_SERVICE.includes(st)) return { ok: false, reason: "room_out_of_service" };
     if (paxOf(r) > roomCapacity(room)) return { ok: false, reason: "capacity" };
     if (occupied) return { ok: false, reason: "occupied" };
