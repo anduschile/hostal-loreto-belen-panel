@@ -38,6 +38,8 @@ No se trasladan: las de `source` que empieza por `ical`/`channel:`, **y además*
 `hostal_ical_events` aunque su `source` haya sido editado (comprobación dinámica: se omite si LB-35 no está instalado). También los bloqueos
 (`blocked`), derivaciones externas, canceladas, finalizadas y rechazadas.
 
+> **ACTUALIZACIÓN LB-37A (PANEL-48A):** H4 quedó cerrada en la base con la migración incremental `20261209120000_lb37a_manual_reservation_lock.sql` (ver `docs/lb-37a/LB37A_cierre_h4.md`). El texto de abajo describe el estado de LB-37 antes de ese cierre.
+
 ### H4 · Carrera residual NO resuelta: altas/ediciones manuales del personal (BLOQUEO CONCRETO, documentado)
 `POST/PATCH /api/reservations` escriben directo en la tabla, sin candado, y se protegen solo con la validación de la aplicación (que además
 admite una **autorización de solapamiento por superadmin**). La prueba (e) lo demuestra con sesiones reales: un alta manual simultánea **no espera**

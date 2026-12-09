@@ -287,7 +287,16 @@ export async function getReservationById(id: number) {
 
 // ---------- MUTACIONES ----------
 
-export async function createReservation(payload: any) {
+/** Error de escritura que conserva el código SQLSTATE y el detalle de PostgREST (p. ej. 23P01 «habitacion_ocupada», LB-37A). */
+function writeError(error: { message: string; code?: string; details?: string }) {
+  return Object.assign(new Error(error.message), { code: error.code, details: error.details });
+}
+
+/**
+ * `authorizedOverlap`: solo cuando el servidor ya verificó que quien escribe es superadmin y autorizó el solapamiento. Entonces se escribe con
+ * hostal_reservation_write_overlap_authorized (solo service_role), que marca ÚNICAMENTE esa transacción para que el trigger acepte el cruce.
+ */
+export async function createReservation(payload: any, opts: { authorizedOverlap?: boolean } = {}) {
   const supabase = createClient();
   let dbPayload = mapToDb(payload);
 
@@ -296,34 +305,38 @@ export async function createReservation(payload: any) {
     dbPayload.code = generateCode();
   }
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .insert(dbPayload)
-    .select()
-    .single();
+  const { data, error } = opts.authorizedOverlap
+    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: null, p_row: dbPayload })
+    : await supabase
+        .from(TABLE_NAME)
+        .insert(dbPayload)
+        .select()
+        .single();
 
   if (error) {
     console.error("Error createReservation:", error);
-    throw new Error(error.message);
+    throw writeError(error);
   }
 
   return data;
 }
 
-export async function updateReservation(id: number, payload: any) {
+export async function updateReservation(id: number, payload: any, opts: { authorizedOverlap?: boolean } = {}) {
   const supabase = createClient();
   const dbPayload = mapToDb(payload);
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .update(dbPayload)
-    .eq("id", id)
-    .select()
-    .single();
+  const { data, error } = opts.authorizedOverlap
+    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: id, p_row: dbPayload })
+    : await supabase
+        .from(TABLE_NAME)
+        .update(dbPayload)
+        .eq("id", id)
+        .select()
+        .single();
 
   if (error) {
     console.error("Error updateReservation:", error);
-    throw new Error(error.message);
+    throw writeError(error);
   }
 
   return data;

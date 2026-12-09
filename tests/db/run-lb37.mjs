@@ -16,6 +16,10 @@ const dir = join(root, "tests/db");
 const mig35 = join(root, "supabase/migrations/20261207120000_lb35_ical_sync.sql");
 const mig36 = join(root, "supabase/migrations/20261208120000_lb36_move_reservation.sql");
 const rb36 = join(root, "supabase/rollback/20261208120000_lb36_rollback.sql");
+// LB_WITH_37A=1: repite TODA la regresión de LB-37 con la migración LB-37A (cierre de H4) instalada encima de LB-36.
+const WITH37A = process.env.LB_WITH_37A === "1";
+const mig37a = join(root, "supabase/migrations/20261209120000_lb37a_manual_reservation_lock.sql");
+const rb37a = join(root, "supabase/rollback/20261209120000_lb37a_rollback.sql");
 const psql = process.env.LB_PSQL || "psql";
 const raw = process.env.LB_TEST_DB_URL;
 if (!raw) { console.error("NO EJECUTADO: define LB_TEST_DB_URL (PostgreSQL local aislado). Una prueba omitida no es una prueba aprobada."); process.exit(3); }
@@ -91,6 +95,7 @@ check(q("select count(*) from pg_proc where proname = 'hostal_move_reservation'"
 file(mig36, "la migración LB-36 es idempotente: segunda ejecución");
 check(inventory() === before.inv, "idempotencia: el inventario global sigue idéntico");
 
+if (WITH37A) file(mig37a, "migración LB-37A (cierre de H4) aplicada encima de LB-36");
 file(join(dir, "80_lb37_move.sql"), "traslado atómico + compatibilidad con reservas manuales, solicitudes web, bloqueos iCal y exportación", { expectChecks: true });
 
 // ── Concurrencia REAL (varias sesiones psql) ──
@@ -164,8 +169,9 @@ const j = (s) => { try { return JSON.parse(s.split("\n").filter(Boolean).pop() |
 { // (f) tormenta real: 8 traslados + 4 solicitudes web simultáneos sobre la misma habitación y fechas, SIN esperas artificiales
     const T3 = Number(q("insert into hostal_rooms (code, name, room_type, status, capacity_adults, capacity_children, sort_order) values ('T3','Hab Tormenta','cuadruple','disponible',4,1,60) returning id;").split("\n")[0]);
     q(`update hostal_rooms set is_archived = true where id = ${T}`);
-    const movers = []; for (let i = 0; i < 8; i++) movers.push(mkRes(`CF${i}`, i % 2 ? S1 : S2, 600, 603));
-    const jobs = [...movers.map((id, i) => session(`M${i}`, move(id, T3, i % 2 ? S1 : S2))), ...[0, 1, 2, 3].map((i) => session(`W${i}`, web(600, 603, `f${i}`)))];
+    const srcRooms = []; for (let i = 0; i < 8; i++) srcRooms.push(newRoom(`CS${i}`));   // una habitación de origen por reserva (una misma habitación no puede tener 8 reservas simultáneas)
+    const movers = []; for (let i = 0; i < 8; i++) movers.push(mkRes(`CF${i}`, srcRooms[i], 600, 603));
+    const jobs = [...movers.map((id, i) => session(`M${i}`, move(id, T3, srcRooms[i]))), ...[0, 1, 2, 3].map((i) => session(`W${i}`, web(600, 603, `f${i}`)))];
     const res = await Promise.all(jobs);
     const won = res.filter((x) => x.name.startsWith("M") && j(x.out).ok === true).length;
     const webOk = res.filter((x) => x.name.startsWith("W") && x.code === 0).length;
@@ -180,7 +186,8 @@ const j = (s) => { try { return JSON.parse(s.split("\n").filter(Boolean).pop() |
         session("MOVE", `begin; ${move(r, E2, E1)} select pg_sleep(1.5); commit;`, 0),
         session("STAFF", `insert into hostal_reservations (code, status, source, check_in, check_out, nights, adults, children, room_id, total_price, fulfillment_type) values ('CE2','confirmed','manual',${D(700)},${D(703)},3,2,0,${E2},1,'INTERNAL');`, 500),
     ]);
-    check(m.code === 0 && s.code === 0 && s.ms < 1000 && overlapsIn(E2) === 1, "(e) RESIDUAL DOCUMENTADO: el alta manual del personal NO espera el candado y puede cruzarse con un traslado simultáneo (la aplicación valida antes; ver docs/lb-37)");
+    if (WITH37A) check(m.code === 0 && s.code !== 0 && /habitacion_ocupada/.test(s.err) && s.ms >= 800 && overlapsIn(E2) === 0, "(e) H4 CERRADA (LB-37A): el alta manual del personal espera el candado, se rechaza y no se cruza con el traslado");
+    else check(m.code === 0 && s.code === 0 && s.ms < 1000 && overlapsIn(E2) === 1, "(e) RESIDUAL DOCUMENTADO: el alta manual del personal NO espera el candado y puede cruzarse con un traslado simultáneo (la aplicación valida antes; ver docs/lb-37)");
 }
 
 // ── Integración del código REAL del servidor (moveService + sync + parser) contra la base con ambas migraciones ──
@@ -193,6 +200,7 @@ if (ir.status !== 0) { failed++; console.error(ir.stdout.split("\n").filter((l) 
 
 // ── Rollback de LB-36 ──
 const nMoved = Number(q("select count(*) from hostal_reservations where notes like '%Traslado de habitación%'"));
+if (WITH37A) file(rb37a, "rollback LB-37A aplicado (restaura el traslado de LB-36 y quita el trigger)");
 file(rb36, "rollback LB-36 aplicado");
 check(q("select count(*) from pg_proc where proname = 'hostal_move_reservation'") === "0", "rollback LB-36: la función desaparece");
 check(Number(q("select count(*) from hostal_reservations where notes like '%Traslado de habitación%'")) === nMoved && nMoved > 0, `rollback LB-36: no borra datos (las ${nMoved} notas de traslado se conservan)`);

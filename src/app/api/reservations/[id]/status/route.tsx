@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { reservationStatusSchema } from "@/lib/validators/reservation-status";
 import { revalidatePath } from "next/cache";
-import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlapGuard";
+import { guardOverlap, fetchStoredReservation, overlapRejection } from "@/lib/reservations/overlapGuard";
 import { appendNote } from "@/lib/reservations/overlap";
 import { buildStatusUpdatePayload, notifyConfirmation, planStatusChange } from "@/lib/reservations/statusChange";
 import { sendConfirmationEmail } from "@/lib/public-api/emails";
@@ -75,14 +75,20 @@ export async function PATCH(
 
         // 2. Database Update
         const supabase = createClient();
-        const { data, error } = await supabase
-            .from("hostal_reservations")
-            .update(updatePayload)
-            .eq("id", reservationId)
-            .select()
-            .single();
+        // LB-37A: con solapamiento autorizado por superadmin se escribe con la función que marca solo esa transacción; si no, el trigger
+        // de la base revalida el cruce bajo el candado compartido y lo rechaza (23P01) si otra operación ocupó la habitación.
+        const { data, error } = guard.notesLine != null
+            ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: reservationId, p_row: updatePayload })
+            : await supabase
+                .from("hostal_reservations")
+                .update(updatePayload)
+                .eq("id", reservationId)
+                .select()
+                .single();
 
         if (error) {
+            const busy = overlapRejection(error);
+            if (busy) return busy;
             console.error("Error actualizando estado:", error);
             return NextResponse.json(
                 { ok: false, error: error.message },

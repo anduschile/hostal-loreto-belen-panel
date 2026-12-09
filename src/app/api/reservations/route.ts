@@ -11,7 +11,7 @@ import {
     ReservationSchema,
     ReservationUpdateSchema,
 } from "@/lib/validators/reservations";
-import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlapGuard";
+import { guardOverlap, fetchStoredReservation, overlapRejection } from "@/lib/reservations/overlapGuard";
 import { appendNote } from "@/lib/reservations/overlap";
 import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
@@ -91,7 +91,7 @@ export async function POST(req: Request) {
         const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry, checkOut: parsed.check_out });
         if ("body" in direct) return NextResponse.json(direct.body, { status: direct.status });
 
-        const created = await createReservation(parsed);
+        const created = await createReservation(parsed, { authorizedOverlap: guard.notesLine != null });
         const histVerification = "reason" in direct && direct.reason ? await recordHistoricalCreate(created.id, direct.reason as string, () => actorRef(auth.user)) : null;
 
         // --- TRIGGER PAGOS EXTERNOS ---
@@ -107,6 +107,9 @@ export async function POST(req: Request) {
 
         return NextResponse.json({ ok: true, data: created, ...(histVerification && histVerification !== "registrado" ? { doc_verification: histVerification } : {}) });
     } catch (e: any) {
+        // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
+        const busy = overlapRejection(e);
+        if (busy) return busy;
         return NextResponse.json(
             { ok: false, error: e.message },
             { status: 400 }
@@ -152,7 +155,7 @@ export async function PUT(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
-        const updated = await updateReservation(parsed.id, parsed);
+        const updated = await updateReservation(parsed.id, parsed, { authorizedOverlap: guard.notesLine != null });
 
         // --- TRIGGER PAGOS EXTERNOS (Actualización) ---
         if (parsed.fulfillment_type === 'EXTERNAL') {
@@ -167,6 +170,9 @@ export async function PUT(req: Request) {
 
         return NextResponse.json({ ok: true, data: updated, ...(gate.verification ? { doc_verification: gate.verification } : {}) });
     } catch (e: any) {
+        // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
+        const busy = overlapRejection(e);
+        if (busy) return busy;
         return NextResponse.json(
             { ok: false, error: e.message },
             { status: 400 }

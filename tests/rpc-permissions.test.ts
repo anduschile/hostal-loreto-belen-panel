@@ -100,6 +100,13 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
             continue;
         }
+        // LB-37A: escritura con solapamiento autorizado por superadmin (RPC propia, solo service_role). Ambos archivos usan el cliente de SERVIDOR.
+        if (rel === "lib/data/reservations.ts" || rel === "app/api/reservations/[id]/status/route.tsx") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.match(src, /hostal_reservation_write_overlap_authorized/);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
         if (rel === "lib/ical/sync.ts") {
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY|createClient/);
             continue;

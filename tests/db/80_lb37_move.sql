@@ -103,7 +103,7 @@ select pg_temp.ok(pg_temp.room((select id from pg_temp.e)) = 1, 'esperado: ningu
 select pg_temp.ok((public.hostal_move_reservation((select id from pg_temp.e), 2, 1, pg_temp.d(100), pg_temp.d(103), 'n')->>'ok')::boolean, 'esperado coincidente: se traslada');
 
 -- ── Notas ──
-create table pg_temp.n as select pg_temp.rsv('NN', 1, 110, 112) id, pg_temp.rsv('NB', 1, 110, 112, 'confirmed', 'manual', 2, 0, '   ') idb, pg_temp.rsv('NT', 1, 110, 112, 'confirmed', 'manual', 2, 0, E'Linea 1  \n\n') idt;
+create table pg_temp.n as select pg_temp.rsv('NN', 1, 110, 112) id, pg_temp.rsv('NB', 5, 110, 112, 'confirmed', 'manual', 2, 0, '   ') idb, pg_temp.rsv('NT', 6, 110, 112, 'confirmed', 'manual', 2, 0, E'Linea 1  \n\n') idt;
 select pg_temp.mv((select id from pg_temp.n), 2, 'NOTA'); select pg_temp.mv((select idb from pg_temp.n), 3, 'NOTA'); select pg_temp.mv((select idt from pg_temp.n), 4, 'NOTA');
 select pg_temp.ok((select notes = 'NOTA' from public.hostal_reservations where id = (select id from pg_temp.n)) and (select notes = 'NOTA' from public.hostal_reservations where id = (select idb from pg_temp.n)), 'notas vacías o en blanco: queda solo la línea de traslado');
 select pg_temp.ok((select notes = E'Linea 1\nNOTA' from public.hostal_reservations where id = (select idt from pg_temp.n)), 'notas con espacios/saltos finales: se normalizan igual que appendNote()');

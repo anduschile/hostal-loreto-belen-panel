@@ -1,0 +1,69 @@
+PostgreSQL: 17.12  ·  modo: PRE (sin la migración LB-37A: reproducción de H4)
+✔ base aislada (réplica de producción relevante)
+✔ default grants de Supabase replicados
+✔ migración LB-35 (iCal) aplicada
+✔ migración LB-36 (traslado atómico) aplicada
+
+── 1. Traslado vs alta manual ──
+  ok  - (1a) el traslado se confirma
+  H4  - REPRODUCIDO (sin corrección): (1a) alta manual simultánea al traslado: espera el candado (112 ms) y recibe habitacion_ocupada; 0 solapamientos (solapamientos=1)
+  ok  - (1b) el alta manual se confirma
+  H4  - REPRODUCIDO (sin corrección): (1b) traslado simultáneo al alta manual: espera (131 ms), recibe habitacion_ocupada y la reserva sigue en su habitación
+
+── 2. Traslado vs modificación manual ──
+  ok  - (2a) el traslado se confirma
+  H4  - REPRODUCIDO (sin corrección): (2a) cambio de habitación manual vs traslado al mismo destino: la edición espera (113 ms) y se rechaza; 0 solapamientos
+  ok  - (2b) la edición manual se confirma
+  H4  - REPRODUCIDO (sin corrección): (2b) traslado vs edición manual en curso: el traslado espera (122 ms) y se rechaza; 0 solapamientos
+  ok  - (2c) el traslado se confirma
+  H4  - REPRODUCIDO (sin corrección): (2c) cambio de fechas manual hacia fechas recién ocupadas por un traslado: se rechaza; 0 solapamientos
+  ok  - (2d-1) edición de fechas en curso + traslado de la MISMA reserva: sin interbloqueo
+  ok  - (2d-1) el traslado ve que la reserva cambió (reserva_modificada) y no pisa la edición
+  ok  - (2d-2) traslado en curso + edición de fechas de la MISMA reserva: sin interbloqueo; ambas prosperan en orden
+  ok  - (2d) sin solapamientos
+  ok  - (2e) fila bloqueada por la edición + traslado de la misma reserva: sin interbloqueo (orden fila -> candado)
+
+── 3. Dos traslados al mismo destino con fechas solapadas ──
+  ok  - (3) gana uno y el otro recibe habitacion_ocupada tras esperar (1309 ms)
+  ok  - (3) 1 ocupante y 0 solapamientos en el destino
+
+── 4. Dos altas manuales para la misma habitación con fechas solapadas ──
+  ok  - (4a) la primera alta se confirma
+  H4  - REPRODUCIDO (sin corrección): (4a) la segunda alta solapada espera (110 ms) y se rechaza; 1 ocupante, 0 solapamientos (solapamientos=1)
+  H4  - REPRODUCIDO (sin corrección): (4b) 6 altas manuales simultáneas sin esperas artificiales: exactamente 1 prospera (prosperaron=6) y 0 solapamientos (=15)
+
+── 5. Habitaciones diferentes y reservas consecutivas ──
+  ok  - (5a) mismas fechas en habitaciones distintas: ambas prosperan (la 2.ª esperó 120 ms por el candado global compartido, sin error)
+  ok  - (5b) reservas consecutivas (salida = entrada del siguiente) en la misma habitación: ambas prosperan, 0 solapamientos
+  ok  - (5c) traslado a una habitación con una reserva contigua (sin solapamiento): permitido
+
+── 6. Liberación de bloqueos tras error o rollback ──
+  ok  - (6a) ROLLBACK explícito: la alta solapada de la sesión en espera prospera (la 1.ª se deshizo) y solo queda 1 ocupante
+  H4  - REPRODUCIDO (sin corrección): (6a) la sesión en espera esperó el candado hasta el ROLLBACK (114 ms) y luego lo obtuvo
+  ok  - (6b) error de ejecución a mitad de la transacción: la sesión en espera prospera (112 ms)
+  H4  - REPRODUCIDO (sin corrección): (6b) la sesión esperó mientras el candado estaba retenido y lo obtuvo al fallar la otra (112 ms)
+  H4  - REPRODUCIDO (sin corrección): (6c) tras el error el candado NO quedó retenido: el siguiente intento responde de inmediato (111 ms) con habitacion_ocupada
+  ok  - (6d) alta libre inmediatamente posterior: prospera sin esperar (116 ms)
+  ok  - (6e) no queda ningún candado consultivo retenido tras cerrar las sesiones
+  ok  - (6f) no quedan sesiones de prueba activas
+
+── 7. Solicitudes web e importaciones iCal ──
+  H4  - REPRODUCIDO (sin corrección): (7a) alta manual en curso vs solicitud web: la web espera y recibe NO_DISPONIBLE (127 ms); 1 ocupante
+  H4  - REPRODUCIDO (sin corrección): (7b) solicitud web en curso vs alta manual: el alta espera (121 ms) y recibe habitacion_ocupada; 0 solapamientos
+  ok  - (7c) la solicitud web sigue creando su reserva con el trigger instalado
+  ok  - (7d) alta manual en curso vs importación iCal: la importación NO se rechaza (un canal externo no se puede rechazar)
+  H4  - REPRODUCIDO (sin corrección): (7d) la importación iCal espera el candado de la alta manual en curso (138 ms)
+  ok  - (7d) el cruce queda registrado en hostal_ical_conflicts (visible, no silencioso)
+  H4  - REPRODUCIDO (sin corrección): (7e) importación iCal en curso vs alta manual: el alta espera (112 ms) y se rechaza por el bloqueo importado
+
+── 8. Reactivación, solapamientos históricos y autorización ──
+  H4  - REPRODUCIDO (sin corrección): (8a) reactivar una reserva cancelada sobre una habitación ya ocupada: se rechaza
+  ok  - (8b) editar nota/huésped de una reserva (sin tocar habitación, fechas ni ocupación) no se valida
+
+── 9. Tormenta: altas manuales + ediciones + traslados + solicitudes web, misma habitación y fechas ──
+  ok  - (9) sin interbloqueos entre las 13 operaciones simultáneas
+  H4  - REPRODUCIDO (sin corrección): (9) 13 operaciones simultáneas (4 traslados, 3 altas, 4 ediciones, 2 solicitudes web): exactamente 1 ocupa la habitación (ganadoras=7, ocupantes=7, solapamientos=21)
+  ok  - (9) sin candados retenidos al terminar
+  ok  - no quedan conexiones de prueba abiertas
+
+REPRODUCCIÓN (sin corrección): 16 escenarios con carrera H4 observada, 0 sin efecto observado; 28 comprobaciones de control correctas, 0 fallidas

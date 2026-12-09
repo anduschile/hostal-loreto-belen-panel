@@ -87,6 +87,19 @@ export async function fetchStoredReservation(
 export type GuardResult = { response: NextResponse } | { notesLine: string | null };
 
 /**
+ * LB-37A: la base (trigger hostal_guard_reservation_overlap) revalida el solapamiento al escribir, bajo el mismo candado que el traslado,
+ * la solicitud web y la importación iCal. Si otra operación ocupó la habitación entre la validación de arriba y la escritura, la base responde
+ * 23P01 «habitacion_ocupada»: aquí se traduce al mismo 409 que da la validación previa. Devuelve null si el error es otro.
+ */
+export function overlapRejection(err: unknown): NextResponse | null {
+    const e = err as { code?: string; message?: string; details?: string } | null;
+    if (!e || (e.code !== "23P01" && !/habitacion_ocupada/.test(String(e.message ?? "")))) return null;
+    let conflicts: unknown = [];
+    try { if (e.details) conflicts = JSON.parse(e.details); } catch { /* sin detalle */ }
+    return NextResponse.json({ ok: false, error: "habitacion_ocupada", conflicts }, { status: 409 });
+}
+
+/**
  * Aplica la validación antes de escribir.
  * - Si no hay que validar o no hay conflictos: { notesLine: null }.
  * - Si hay conflictos y allowOverlap === true con usuario superadmin (rol leído en el servidor):
