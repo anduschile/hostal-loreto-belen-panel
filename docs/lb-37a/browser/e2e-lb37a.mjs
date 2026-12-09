@@ -98,4 +98,41 @@ check("10i el solapamiento autorizado es el único cruce de la base (1) — los 
 await openCal(); await page.locator('[data-room-id="3"]').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(SHOTS, "06-solapamiento-autorizado-marcado.png") });
 check("10j el calendario marca como «Solapada» las dos reservas del cruce autorizado", (await page.locator('[data-room-id="3"]').innerText()).includes("Solapada"));
 
+// 11 LB-37B (PANEL-48B): origen manipulado, hold vencido y auditoría de excepciones, de extremo a extremo
+console.log("\n-- LB-37B --");
+n0 = await nowRes();
+const o1 = await api("POST", "/api/reservations", { ...man, room_id: 10, source: "ical:booking" });
+check("11a alta manual con source='ical:booking' (hab. libre): 403 origen_reservado y no escribe", o1.s === 403 && o1.j?.error === "origen_reservado" && (await nowRes()) === n0, JSON.stringify(o1.j).slice(0, 100));
+await ctl({ staleReads: true });
+const o2 = await api("POST", "/api/reservations", { ...man, room_id: 3, source: "ICAL:booking", allow_overlap: true });
+check("11b mismo intento sobre una habitación OCUPADA, con allow_overlap y la validación previa vieja: sigue rechazado, no eludió el solapamiento", o2.s === 403 && (await nowRes()) === n0 && (await overlaps()) === 1, `HTTP ${o2.s} solapamientos=${await overlaps()}`);
+await ctl({ staleReads: false });
+const bridgeDirect = await fetch(BRIDGE + "/rest/v1/hostal_reservations", { method: "POST", headers: { "content-type": "application/json", accept: "application/vnd.pgrst.object+json" }, body: JSON.stringify({ code: "TAMPER1", status: "confirmed", source: "ical:booking", check_in: "2026-12-08", check_out: "2026-12-09", nights: 1, adults: 1, children: 0, room_id: 10, total_price: 1, fulfillment_type: "INTERNAL" }) });
+check("11c ESCRITURA DIRECTA a la base saltándose la ruta de la aplicación con source='ical:booking': la BASE la rechaza (403, origen_reservado)", bridgeDirect.status === 403 && /origen_reservado/.test(await bridgeDirect.text()) && (await nowRes()) === n0, `HTTP ${bridgeDirect.status}`);
+const o3 = await api("PUT", "/api/reservations", { ...man, guest_id: 5, id: 105, room_id: 5, status: "blocked", source: "manual", check_in: "2026-12-09", check_out: "2026-12-11" });
+check("11d editar la reserva importada R105 poniéndole source='manual' (para volverla trasladable): 403 y el origen sigue 'ical:booking'", o3.s === 403 && (await row(105)).source === "ical:booking", `HTTP ${o3.s}`);
+const o4 = await api("PUT", "/api/reservations", { ...man, guest_id: 5, id: 105, room_id: 5, status: "blocked", source: null, check_in: "2026-12-09", check_out: "2026-12-11" });
+check("11e un PUT que omite el origen de la reserva importada NO lo borra: se conserva 'ical:booking'", o4.s === 200 && (await row(105)).source === "ical:booking", `HTTP ${o4.s}`);
+await openCal();
+const imported2 = page.locator("div.group.rounded-r-md").filter({ hasText: "Bloqueo Booking Importado" });
+check("11f tras los intentos, el bloque de Booking sigue sin ser arrastrable ni ofrecer «Trasladar»", (await imported2.count()) === 1 && (await imported2.first().getAttribute("draggable")) === null && (await imported2.first().locator('[data-testid="move-reservation-btn"]').count()) === 0);
+const mvB = await api("POST", "/api/reservations/105/move", { room_id: 10 });
+check("11g la API de traslado sigue rechazando la reserva importada aunque el destino esté libre", mvB.s >= 400 && (await row(105)).room_id === 5, `HTTP ${mvB.s} ${JSON.stringify(mvB.j).slice(0, 80)}`);
+// hold vencido
+await pg("update hostal_reservations set status='pending', hold_expires_at = now() - interval '3 hours', source='web' where id=107");
+check("11h preparación: R107 es una solicitud web con hold VENCIDO y la hab. 107 fue vendida después (R900 confirmada, mismas fechas)", (await row(107)).status === "pending" && (await row(900)).status === "confirmed");
+const h1 = await api("PATCH", "/api/reservations/107/status", { status: "confirmed" });
+check("11i confirmar el hold vencido con la habitación ocupada después: 409 habitacion_ocupada y sigue 'pending'", h1.s === 409 && h1.j?.error === "habitacion_ocupada" && (await row(107)).status === "pending", `HTTP ${h1.s}`);
+await ctl({ staleReads: true });
+const h2 = await api("PATCH", "/api/reservations/107/status", { status: "confirmed" });
+check("11j CARRERA: aunque la validación previa llegue vieja, la BASE rechaza la confirmación (409) y sigue 'pending'", h2.s === 409 && (await row(107)).status === "pending", `HTTP ${h2.s}`);
+await ctl({ staleReads: false });
+await pg("update hostal_reservations set status='cancelled' where id=900");
+const h3 = await api("PATCH", "/api/reservations/107/status", { status: "confirmed" });
+check("11k hold vencido con la habitación todavía libre: la confirmación prospera y limpia el hold", h3.s === 200 && (await row(107)).status === "confirmed" && (await row(107)).hold_expires_at === null, `HTTP ${h3.s}`);
+// auditoría de la excepción autorizada (10h)
+const aud = JSON.parse(await pg("select json_build_object('n', count(*), 'actor', min(actor), 'op', min(op)) from hostal_reservation_overlap_audit"));
+check("11l la excepción autorizada de 10h dejó UN registro de auditoría en la base (actor de la sesión, operación)", aud.n === 1 && /ficticio\.test/.test(aud.actor ?? "") && aud.op === "INSERT", JSON.stringify(aud));
+check("11m los rechazos no dejaron registros de auditoría ni filas (solo la excepción autorizada)", (await overlaps()) === 1);
+
 console.log(`\nRESULTADO: ${pass} correctas, ${fail} fallidas`); await browser.close(); process.exit(fail ? 1 : 0);

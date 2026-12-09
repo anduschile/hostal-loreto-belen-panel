@@ -77,8 +77,8 @@ export async function PATCH(
         const supabase = createClient();
         // LB-37A: con solapamiento autorizado por superadmin se escribe con la función que marca solo esa transacción; si no, el trigger
         // de la base revalida el cruce bajo el candado compartido y lo rechaza (23P01) si otra operación ocupó la habitación.
-        const { data, error } = guard.notesLine != null
-            ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: reservationId, p_row: updatePayload })
+        const { data, error } = "actor" in guard && guard.actor
+            ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: reservationId, p_row: updatePayload, p_actor: guard.actor })
             : await supabase
                 .from("hostal_reservations")
                 .update(updatePayload)

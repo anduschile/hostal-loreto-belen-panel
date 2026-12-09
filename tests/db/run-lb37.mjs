@@ -17,7 +17,10 @@ const mig35 = join(root, "supabase/migrations/20261207120000_lb35_ical_sync.sql"
 const mig36 = join(root, "supabase/migrations/20261208120000_lb36_move_reservation.sql");
 const rb36 = join(root, "supabase/rollback/20261208120000_lb36_rollback.sql");
 // LB_WITH_37A=1: repite TODA la regresión de LB-37 con la migración LB-37A (cierre de H4) instalada encima de LB-36.
-const WITH37A = process.env.LB_WITH_37A === "1";
+const WITH37B = process.env.LB_WITH_37B === "1";   // LB_WITH_37B=1: además LB-37B (implica LB-37A)
+const WITH37A = process.env.LB_WITH_37A === "1" || WITH37B;
+const mig37b = join(root, "supabase/migrations/20261209130000_lb37b_integrity_residual.sql");
+const rb37b = join(root, "supabase/rollback/20261209130000_lb37b_rollback.sql");
 const mig37a = join(root, "supabase/migrations/20261209120000_lb37a_manual_reservation_lock.sql");
 const rb37a = join(root, "supabase/rollback/20261209120000_lb37a_rollback.sql");
 const psql = process.env.LB_PSQL || "psql";
@@ -84,7 +87,7 @@ const inventory = () => q(`select md5(string_agg(x, '|' order by x)) from (
     union all select 'con:'||conrelid::regclass::text||':'||conname from pg_constraint where connamespace='public'::regnamespace
     union all select 'idx:'||indexname from pg_indexes where schemaname='public') s`);
 const grants = () => q("select md5(string_agg(grantee||privilege_type||table_name, '|' order by grantee,privilege_type,table_name)) from information_schema.role_table_grants where table_schema in ('public','auth')");
-const fnDefs = () => q("select md5(string_agg(md5(pg_get_functiondef(p.oid)), '|' order by p.proname)) from pg_proc p where p.pronamespace='public'::regnamespace and (p.proname like 'hostal\\_ical\\_%' or p.proname in ('hostal_free_rooms','hostal_public_create_request'))");
+const fnDefs = () => q("select md5(string_agg(md5(replace(pg_get_functiondef(p.oid), chr(13), '')), '|' order by p.proname)) from pg_proc p where p.pronamespace='public'::regnamespace and (p.proname like 'hostal\\_ical\\_%' or p.proname in ('hostal_free_rooms','hostal_public_create_request'))");
 const before = { inv: inventory(), grants: grants(), fns: fnDefs() };
 const ap = file(mig36, "migración LB-36 (traslado atómico) aplicada (solo en la base aislada)");
 check(ap.status === 0, "migración LB-36 aplicada sin errores");
@@ -96,6 +99,7 @@ file(mig36, "la migración LB-36 es idempotente: segunda ejecución");
 check(inventory() === before.inv, "idempotencia: el inventario global sigue idéntico");
 
 if (WITH37A) file(mig37a, "migración LB-37A (cierre de H4) aplicada encima de LB-36");
+if (WITH37B) file(mig37b, "migración LB-37B (integridad residual) aplicada encima de LB-37A");
 file(join(dir, "80_lb37_move.sql"), "traslado atómico + compatibilidad con reservas manuales, solicitudes web, bloqueos iCal y exportación", { expectChecks: true });
 
 // ── Concurrencia REAL (varias sesiones psql) ──
@@ -200,6 +204,8 @@ if (ir.status !== 0) { failed++; console.error(ir.stdout.split("\n").filter((l) 
 
 // ── Rollback de LB-36 ──
 const nMoved = Number(q("select count(*) from hostal_reservations where notes like '%Traslado de habitación%'"));
+if (WITH37B) file(rb37b, "rollback LB-37B aplicado (restaura LB-35 apply_feed y LB-37A)");
+if (WITH37B) q("drop table if exists hostal_reservation_overlap_audit");   // el rollback conserva la auditoría a propósito; aquí está vacía y se quita para comparar el inventario
 if (WITH37A) file(rb37a, "rollback LB-37A aplicado (restaura el traslado de LB-36 y quita el trigger)");
 file(rb36, "rollback LB-36 aplicado");
 check(q("select count(*) from pg_proc where proname = 'hostal_move_reservation'") === "0", "rollback LB-36: la función desaparece");

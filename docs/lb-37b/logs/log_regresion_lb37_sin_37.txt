@@ -1,0 +1,41 @@
+PostgreSQL: 17.12
+✔ base aislada (réplica de producción relevante)
+✔ default grants de Supabase replicados
+✔ migración LB-35 (iCal) aplicada
+✔ migración LB-36 (traslado atómico) aplicada (solo en la base aislada)
+  ok  - migración LB-36 aplicada sin errores
+  ok  - alcance: NINGÚN trigger, función, política, tabla, columna, constraint ni índice existente cambió (sin restricciones nuevas)
+  ok  - alcance: privilegios de las tablas existentes sin cambios
+  ok  - alcance: hostal_free_rooms, hostal_public_create_request y las 5 funciones de LB-35 quedan idénticas
+  ok  - alcance: la única función nueva es hostal_move_reservation
+✔ la migración LB-36 es idempotente: segunda ejecución
+  ok  - idempotencia: el inventario global sigue idéntico
+✔ traslado atómico + compatibilidad con reservas manuales, solicitudes web, bloqueos iCal y exportación: 47/47 comprobaciones
+  ok  - (a1) traslado vs solicitud web: el traslado esperó a la solicitud en curso (1475 ms)
+  ok  - (a1) tras esperar, ve la ocupación de la solicitud web: rechazado y la reserva sigue en su habitación
+  ok  - (a1) la habitación destino tiene exactamente 1 ocupante
+  ok  - (a2) el traslado se confirma
+  ok  - (a2) solicitud web simultánea: esperó (1466 ms) y recibe NO_DISPONIBLE, sin crear reserva
+  ok  - (a2) sin doble ocupación: 1 ocupante y 0 solapamientos en la habitación destino
+  ok  - (b1) traslado vs importación iCal: esperó (1475 ms) y el bloqueo importado lo rechaza
+  ok  - (b1) la reserva sigue en su habitación
+  ok  - (b2) importación iCal vs traslado: la importación esperó (1463 ms)
+  ok  - (b2) el cruce (el canal externo no se puede rechazar) queda detectado en hostal_ical_conflicts: visible al personal, no silencioso
+  ok  - (c) dos traslados simultáneos al mismo destino y fechas: gana uno, el otro recibe habitacion_ocupada
+  ok  - (c) sin solapamientos en el destino
+  ok  - (d) la misma reserva hacia dos habitaciones a la vez: gana el primero; el segundo recibe reserva_modificada y no pisa
+  ok  - (f) 12 operaciones simultáneas sobre la misma habitación y fechas: exactamente 1 ocupa (traslados ok=1, solicitudes ok=0)
+  ok  - (f) la habitación queda con 1 ocupante y 0 solapamientos
+  ok  - (f) todos los traslados perdedores recibieron habitacion_ocupada
+  ok  - (e) RESIDUAL DOCUMENTADO: el alta manual del personal NO espera el candado y puede cruzarse con un traslado simultáneo (la aplicación valida antes; ver docs/lb-37)
+✔ integración del servidor (moveService + sync.ts + parser): 20 comprobaciones
+✔ rollback LB-36 aplicado
+  ok  - rollback LB-36: la función desaparece
+  ok  - rollback LB-36: no borra datos (las 7 notas de traslado se conservan)
+  ok  - rollback LB-36: inventario, privilegios y funciones de LB-35 idénticos al estado previo
+  ok  - rollback LB-36: LB-35 queda intacto (5 funciones)
+✔ el rollback LB-36 es idempotente
+✔ LB-36 se puede reinstalar tras el rollback
+
+Resultado: 94 comprobaciones correctas, 0 fallidas
+exit=0

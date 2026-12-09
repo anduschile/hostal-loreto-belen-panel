@@ -12,11 +12,11 @@ if (!/^postgresql:\/\/[^@/]*@?(127\.0\.0\.1|localhost):\d+\/lbtest_lb37_[a-z0-9]
 const ENV = { ...process.env, PGCLIENTENCODING: "UTF8", PGOPTIONS: "-c lc_messages=C" };
 function run(q) { return spawnSync(PSQL, ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", DBURL], { env: ENV, encoding: "utf8", input: q + ";\n" }); }
 const sql = (q) => { const r = run(q); if (r.status !== 0) throw new Error(r.stderr.trim()); return r.stdout.trim(); };
-// Error de PostgreSQL -> error estilo PostgREST (code = SQLSTATE; 23P01 -> HTTP 409, como PostgREST)
+// Error de PostgreSQL -> error estilo PostgREST (code = SQLSTATE; 23P01 -> HTTP 409 y 42501 -> HTTP 403, como PostgREST)
 function pgError(stderr) {
     const m = /ERROR:\s+(\w{5}):\s+(.*)/.exec(stderr); const d = /DETAIL:\s+(.*)/.exec(stderr);
     const code = m?.[1] ?? "P0001";
-    return { http: code === "23P01" ? 409 : code === "23505" ? 409 : 400, body: { code, message: (m?.[2] ?? stderr).trim(), details: d?.[1]?.trim() ?? null, hint: null } };
+    return { http: code === "23P01" ? 409 : code === "23505" ? 409 : code === "42501" ? 403 : 400, body: { code, message: (m?.[2] ?? stderr).trim(), details: d?.[1]?.trim() ?? null, hint: null } };
 }
 const table = (t) => JSON.parse(sql(`select coalesce(json_agg(t order by id),'[]'::json) from public.${t} t`) || "[]");
 const USER = { id: "11111111-aaaa-bbbb-cccc-222222222222", aud: "authenticated", role: "authenticated", email: "recepcion@ficticio.test", app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" };
@@ -59,7 +59,7 @@ http.createServer(async (req, res) => {
             const r = run(q); if (r.status !== 0) { const e = pgError(r.stderr); return json(res, e.http, e.body); } return json(res, 200, JSON.parse(r.stdout.trim()));
         }
         if (p === "/rest/v1/rpc/hostal_reservation_write_overlap_authorized" && req.method === "POST") {
-            const r = run(`select public.hostal_reservation_write_overlap_authorized(${lit(body?.p_id)}::bigint, ${jlit(body?.p_row ?? {})}::jsonb)`);
+            const r = run(`select public.hostal_reservation_write_overlap_authorized(${lit(body?.p_id)}::bigint, ${jlit(body?.p_row ?? {})}::jsonb, ${lit(body?.p_actor)}::text)`);
             if (r.status !== 0) { const e = pgError(r.stderr); return json(res, e.http, e.body); } return json(res, 200, JSON.parse(r.stdout.trim()));
         }
         if (p.startsWith("/rest/v1/")) {

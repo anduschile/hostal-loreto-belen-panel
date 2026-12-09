@@ -18,6 +18,8 @@ insert into public.hostal_guests (id, full_name) values
  (5,'Bloqueo Booking Importado'),      -- R105: importada de Booking (source ical:booking) -> NO trasladable
  (6,'Solicitud Web Pendiente'),        -- R107: reserva web normal -> trasladable (control positivo)
  (7,'Carlos Demo');
+-- LB-37B: un origen de canal (ical:) solo lo crea la importación iCal, que marca su transacción; la semilla reproduce esa marca para R105.
+select set_config('hostal.ical_import', 'on', false);
 insert into public.hostal_reservations (id, code, room_id, guest_id, guest_name, company_id, company_name_snapshot, check_in, check_out, nights, status, adults, children, source, fulfillment_type, total_price, notes) values
  (101,'R101',1,1,'Pedro Ficticio',5,'Minera Ficticia','2026-12-08','2026-12-11',3,'confirmed',2,0,'web','INTERNAL',120000,'Nota original 101'),
  (102,'R102',2,2,'Ana Prueba',null,null,'2026-12-09','2026-12-12',3,'confirmed',1,0,'web','INTERNAL',90000,'Nota original 102'),
@@ -26,4 +28,5 @@ insert into public.hostal_reservations (id, code, room_id, guest_id, guest_name,
  (105,'R105',5,5,'Bloqueo Booking Importado',null,null,'2026-12-09','2026-12-11',2,'blocked',1,0,'ical:booking','INTERNAL',0,'Nota original 105'),
  (106,'R106',6,3,'Luis Demo',null,null,'2026-12-10','2026-12-12',2,'confirmed',1,0,'web','INTERNAL',80000,'Nota original 106'),
  (107,'R107',7,6,'Solicitud Web Pendiente',null,null,'2026-12-12','2026-12-13',1,'pending',1,0,'web','INTERNAL',40000,'Nota original 107');
+select set_config('hostal.ical_import', 'off', false);
 select setval('hostal_rooms_id_seq',100); select setval('hostal_guests_id_seq',100); select setval('hostal_reservations_id_seq',1000); select setval('hostal_companies_id_seq',100);

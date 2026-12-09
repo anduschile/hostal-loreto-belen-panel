@@ -1,0 +1,92 @@
+PostgreSQL: 17.12  ·  modo: CORREGIDO (con la migración LB-37A)
+✔ base aislada (réplica de producción relevante)
+✔ default grants de Supabase replicados
+✔ migración LB-35 (iCal) aplicada
+✔ migración LB-36 (traslado atómico) aplicada
+✔ migración LB-37A aplicada (solo en la base aislada)
+✔ la migración LB-37A es idempotente: segunda ejecución
+  ok  - datos históricos con solapamiento intactos tras instalar la protección
+  ok  - alcance: un único trigger nuevo sobre hostal_reservations
+  ok  - alcance: sin restricciones EXCLUDE (no se rompe la autorización de solapamiento)
+
+── 1. Traslado vs alta manual ──
+  ok  - (1a) el traslado se confirma
+  ok  - (1a) alta manual simultánea al traslado: espera el candado (1285 ms) y recibe habitacion_ocupada; 0 solapamientos (solapamientos=0)
+  ok  - (1b) el alta manual se confirma
+  ok  - (1b) traslado simultáneo al alta manual: espera (1267 ms), recibe habitacion_ocupada y la reserva sigue en su habitación
+
+── 2. Traslado vs modificación manual ──
+  ok  - (2a) el traslado se confirma
+  ok  - (2a) cambio de habitación manual vs traslado al mismo destino: la edición espera (1250 ms) y se rechaza; 0 solapamientos
+  ok  - (2b) la edición manual se confirma
+  ok  - (2b) traslado vs edición manual en curso: el traslado espera (1144 ms) y se rechaza; 0 solapamientos
+  ok  - (2c) el traslado se confirma
+  ok  - (2c) cambio de fechas manual hacia fechas recién ocupadas por un traslado: se rechaza; 0 solapamientos
+  ok  - (2d-1) edición de fechas en curso + traslado de la MISMA reserva: sin interbloqueo
+  ok  - (2d-1) el traslado ve que la reserva cambió (reserva_modificada) y no pisa la edición
+  ok  - (2d-2) traslado en curso + edición de fechas de la MISMA reserva: sin interbloqueo; ambas prosperan en orden
+  ok  - (2d) sin solapamientos
+  ok  - (2e) fila bloqueada por la edición + traslado de la misma reserva: sin interbloqueo (orden fila -> candado)
+
+── 3. Dos traslados al mismo destino con fechas solapadas ──
+  ok  - (3) gana uno y el otro recibe habitacion_ocupada tras esperar (1230 ms)
+  ok  - (3) 1 ocupante y 0 solapamientos en el destino
+
+── 4. Dos altas manuales para la misma habitación con fechas solapadas ──
+  ok  - (4a) la primera alta se confirma
+  ok  - (4a) la segunda alta solapada espera (1268 ms) y se rechaza; 1 ocupante, 0 solapamientos (solapamientos=0)
+  ok  - (4b) 6 altas manuales simultáneas sin esperas artificiales: exactamente 1 prospera (prosperaron=1) y 0 solapamientos (=0)
+
+── 5. Habitaciones diferentes y reservas consecutivas ──
+  ok  - (5a) mismas fechas en habitaciones distintas: ambas prosperan (la 2.ª esperó 841 ms por el candado global compartido, sin error)
+  ok  - (5b) reservas consecutivas (salida = entrada del siguiente) en la misma habitación: ambas prosperan, 0 solapamientos
+  ok  - (5c) traslado a una habitación con una reserva contigua (sin solapamiento): permitido
+
+── 6. Liberación de bloqueos tras error o rollback ──
+  ok  - (6a) ROLLBACK explícito: la alta solapada de la sesión en espera prospera (la 1.ª se deshizo) y solo queda 1 ocupante
+  ok  - (6a) la sesión en espera esperó el candado hasta el ROLLBACK (1060 ms) y luego lo obtuvo
+  ok  - (6b) error de ejecución a mitad de la transacción: la sesión en espera prospera (897 ms)
+  ok  - (6b) la sesión esperó mientras el candado estaba retenido y lo obtuvo al fallar la otra (897 ms)
+  ok  - (6c) tras el error el candado NO quedó retenido: el siguiente intento responde de inmediato (122 ms) con habitacion_ocupada
+  ok  - (6d) alta libre inmediatamente posterior: prospera sin esperar (123 ms)
+  ok  - (6e) no queda ningún candado consultivo retenido tras cerrar las sesiones
+  ok  - (6f) no quedan sesiones de prueba activas
+
+── 7. Solicitudes web e importaciones iCal ──
+  ok  - (7a) alta manual en curso vs solicitud web: la web espera y recibe NO_DISPONIBLE (1249 ms); 1 ocupante
+  ok  - (7b) solicitud web en curso vs alta manual: el alta espera (1276 ms) y recibe habitacion_ocupada; 0 solapamientos
+  ok  - (7c) la solicitud web sigue creando su reserva con el trigger instalado
+  ok  - (7d) alta manual en curso vs importación iCal: la importación NO se rechaza (un canal externo no se puede rechazar)
+  ok  - (7d) la importación iCal espera el candado de la alta manual en curso (1249 ms)
+  ok  - (7d) el cruce queda registrado en hostal_ical_conflicts (visible, no silencioso)
+  ok  - (7e) importación iCal en curso vs alta manual: el alta espera (1242 ms) y se rechaza por el bloqueo importado
+
+── 8. Reactivación, solapamientos históricos y autorización ──
+  ok  - (8a) reactivar una reserva cancelada sobre una habitación ya ocupada: se rechaza
+  ok  - (8b) editar nota/huésped de una reserva (sin tocar habitación, fechas ni ocupación) no se valida
+  ok  - (8c) los solapamientos históricos siguen siendo editables mientras no se cambie habitación/fechas
+  ok  - (8d) pero cambiar sus fechas hacia otro solapamiento sí se rechaza
+  ok  - (8e) alta con solapamiento autorizado (función service_role): prospera
+  ok  - (8f) escribir el texto de autorización en las notas NO sirve: se rechaza (no es falsificable desde la API normal)
+  ok  - (8g) la autorización termina con la función: un alta normal en la misma transacción se rechaza
+  ok  - (8h) la función rechaza claves que no son columnas de hostal_reservations
+  ok  - (8i) la función no acepta fijar el id
+  ok  - (8j) edición autorizada por función: prospera
+  ok  - (8k) privilegios: anon y authenticated no pueden ejecutar la escritura autorizada; service_role sí
+  ok  - (8l) privilegios del traslado intactos tras redefinirlo
+  ok  - (8m) reservas EXTERNAL (sin habitación) no se ven afectadas
+
+── 9. Tormenta: altas manuales + ediciones + traslados + solicitudes web, misma habitación y fechas ──
+  ok  - (9) sin interbloqueos entre las 13 operaciones simultáneas
+  ok  - (9) 13 operaciones simultáneas (4 traslados, 3 altas, 4 ediciones, 2 solicitudes web): exactamente 1 ocupa la habitación (ganadoras=1, ocupantes=1, solapamientos=0)
+  ok  - (9) sin candados retenidos al terminar
+  ok  - no quedan conexiones de prueba abiertas
+✔ rollback LB-37A aplicado
+  ok  - rollback LB-37A: trigger y funciones nuevas eliminados
+  ok  - rollback LB-37A: el traslado de LB-36 y las 5 funciones de LB-35 siguen presentes
+  ok  - rollback LB-37A: no borra datos
+✔ el rollback LB-37A es idempotente
+✔ LB-37A se puede reinstalar tras el rollback
+
+Resultado: 61 comprobaciones correctas, 0 fallidas
+exit=0

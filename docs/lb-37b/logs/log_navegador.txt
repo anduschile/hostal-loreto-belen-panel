@@ -1,0 +1,48 @@
+PASS 1 login con usuario ficticio -> /panel http://127.0.0.1:3037/panel
+PASS 2 calendario: 10 filas de habitación 
+PASS 3 reserva R101 (Pedro Ficticio) visible y arrastrable 
+PASS 5 destino ocupado: bloqueo y Confirmar deshabilitado 
+PASS 5b cancelar: BD sin cambios 
+PASS 4 traslado confirmado: room_id 1 -> 9 (RPC atómico en PostgreSQL) 
+PASS 7 fechas/huésped/empresa/estado/adultos/tarifa conservados 
+PASS 7b nota original conservada + auditoría Nota original 101 | Traslado de habitación: Hab 101 → Hab 109 por Recepción Ficticia [11111111] el 09/12/2026 18:16
+PASS 6 tras recargar: la reserva aparece en Hab 109 
+PASS 8a API: destino ocupado rechazado (409) y sin escribir {"s":409,"j":{"ok":false,"error":"habitacion_ocupada","reason":"occupied","conflicts":[{"id":103,"code":"R103","status":"checked_in","check_in":"2026-12-07","check_out":"2026-12-10","guest_name":"Luis Demo"}]}}
+PASS 8b API: habitación archivada rechazada y sin escribir {"s":422,"j":{"ok":false,"error":"room_archived","reason":"room_archived"}}
+PASS 8c API: reserva importada de Booking (R105) no se traslada (a una habitación LIBRE) {"s":422,"j":{"ok":false,"error":"imported_channel","reason":"imported_channel"}}
+PASS 8d RPC con estado esperado obsoleto (hab 1 en vez de 2) falla cerrado {"ok": false, "error": "reserva_modificada"}
+PASS 8e RPC válido (R102 -> hab 110, libre): ok y una sola transacción {"ok": true, "check_in": "2026-12-09", "check_out": "2026-12-12", "to_room_id": 10, "from_room_id": 2}
+PASS 8f tras 8e no quedan solapamientos en toda la base 
+PASS 9a el bloque de la reserva importada (R105, «Bloqueo Booking Importado») SÍ aparece en el calendario (exactamente 1) n=1
+PASS 9b ese bloque NO es arrastrable (sin atributo draggable) 
+PASS 9c ese bloque NO ofrece el botón «Trasladar» 
+PASS 9d intentar arrastrarlo no inicia ningún traslado (ninguna fila queda ok/blocked) 
+PASS 9e CONTROL positivo: la reserva web «Solicitud Web Pendiente» (R107) SÍ es arrastrable y tiene botón 
+PASS 9f la reserva importada sigue en la hab. 105 de la base 
+PASS 10a alta manual sobre hab. ocupada: la validación de la aplicación responde 409 y no escribe {"ok":false,"error":"habitacion_ocupada","conflicts":[{"id":103,"code":"R103","status":"checked_in","check_in":"2026-12-
+PASS 10b CARRERA: la validación previa llega vieja (no ve el cruce) -> el trigger de la BASE rechaza: 409 habitacion_ocupada y no escribe {"ok":false,"error":"habitacion_ocupada","conflicts":[{"id":103,"code":"R103","status":"checked_in","check_in":"2026-12-07","check_out":"2026-12-10","guest_name
+PASS 10c CARRERA en edición manual (cambio de habitación/fechas): rechazada por la base, la reserva no se mueve {"ok":false,"error":"habitacion_ocupada","conflicts":[{"id":103,"code":"R103","status":"checked_in","check_in":"2026-12-
+PASS 10d cancelar (estado que no ocupa) no se valida ni se bloquea HTTP 200
+PASS 10e reactivar sobre hab. libre se permite HTTP 200
+PASS 10f CARRERA al reactivar: ya hay otra reserva en esa habitación y fechas -> la base lo rechaza (409), sigue cancelada {"ok":false,"error":"habitacion_ocupada","conflicts":[{"id":900,"code":"R900","status":"confirmed","check_in":"2026-12-1
+PASS 10g recepción NO puede forzar el solapamiento con allow_overlap (409) HTTP 409
+PASS 10h superadmin con solapamiento autorizado: se guarda por la función autorizada y queda la nota HTTP 200 Solapamiento autorizado por recepcion@ficticio.test el 09/12/2026 18:17
+PASS 10i el solapamiento autorizado es el único cruce de la base (1) — los rechazados no escribieron solapamientos=1
+PASS 10j el calendario marca como «Solapada» las dos reservas del cruce autorizado 
+
+-- LB-37B --
+PASS 11a alta manual con source='ical:booking' (hab. libre): 403 origen_reservado y no escribe {"ok":false,"error":"origen_reservado"}
+PASS 11b mismo intento sobre una habitación OCUPADA, con allow_overlap y la validación previa vieja: sigue rechazado, no eludió el solapamiento HTTP 403 solapamientos=1
+PASS 11c ESCRITURA DIRECTA a la base saltándose la ruta de la aplicación con source='ical:booking': la BASE la rechaza (403, origen_reservado) HTTP 403
+PASS 11d editar la reserva importada R105 poniéndole source='manual' (para volverla trasladable): 403 y el origen sigue 'ical:booking' HTTP 403
+PASS 11e un PUT que omite el origen de la reserva importada NO lo borra: se conserva 'ical:booking' HTTP 200
+PASS 11f tras los intentos, el bloque de Booking sigue sin ser arrastrable ni ofrecer «Trasladar» 
+PASS 11g la API de traslado sigue rechazando la reserva importada aunque el destino esté libre HTTP 422 {"ok":false,"error":"imported_channel","reason":"imported_channel"}
+PASS 11h preparación: R107 es una solicitud web con hold VENCIDO y la hab. 107 fue vendida después (R900 confirmada, mismas fechas) 
+PASS 11i confirmar el hold vencido con la habitación ocupada después: 409 habitacion_ocupada y sigue 'pending' HTTP 409
+PASS 11j CARRERA: aunque la validación previa llegue vieja, la BASE rechaza la confirmación (409) y sigue 'pending' HTTP 409
+PASS 11k hold vencido con la habitación todavía libre: la confirmación prospera y limpia el hold HTTP 200
+PASS 11l la excepción autorizada de 10h dejó UN registro de auditoría en la base (actor de la sesión, operación) {"n":1,"actor":"recepcion@ficticio.test","op":"INSERT"}
+PASS 11m los rechazos no dejaron registros de auditoría ni filas (solo la excepción autorizada) 
+
+RESULTADO: 44 correctas, 0 fallidas

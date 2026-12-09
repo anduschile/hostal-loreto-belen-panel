@@ -75,16 +75,16 @@ export async function findConflicts(q: Query): Promise<OverlapConflict[]> {
 export async function fetchStoredReservation(
     id: number
 ): Promise<(ReservationShape & { id: number; notes: string | null; source: string | null; company_id: number | null; guest_id: number | null; companions_json: unknown; adults: number | null; children: number | null }) | null> {
-    const { data, error } = await createClient()
-        .from("hostal_reservations")
-        .select("id, room_id, fulfillment_type, status, check_in, check_out, notes, source, company_id, guest_id, companions_json, adults, children")
-        .eq("id", id)
-        .maybeSingle();
+    const supabase = createClient();
+    const cols = "id, room_id, fulfillment_type, status, check_in, check_out, notes, source, company_id, guest_id, companions_json, adults, children";
+    // hold_expires_at: un pending con hold vencido no ocupa; al confirmarlo hay que revalidar (LB-37B).
+    let { data, error } = await supabase.from("hostal_reservations").select(`${cols}, hold_expires_at`).eq("id", id).maybeSingle();
+    if (error && /hold_expires_at/i.test(error.message)) ({ data, error } = await supabase.from("hostal_reservations").select(cols).eq("id", id).maybeSingle());
     if (error) throw new Error(error.message);
     return (data as any) ?? null;
 }
 
-export type GuardResult = { response: NextResponse } | { notesLine: string | null };
+export type GuardResult = { response: NextResponse } | { notesLine: string | null; actor?: string };
 
 /**
  * LB-37A: la base (trigger hostal_guard_reservation_overlap) revalida el solapamiento al escribir, bajo el mismo candado que el traslado,
@@ -97,6 +97,13 @@ export function overlapRejection(err: unknown): NextResponse | null {
     let conflicts: unknown = [];
     try { if (e.details) conflicts = JSON.parse(e.details); } catch { /* sin detalle */ }
     return NextResponse.json({ ok: false, error: "habitacion_ocupada", conflicts }, { status: 409 });
+}
+
+/** LB-37B: la base rechazó un origen de canal (ical:/channel:) puesto desde una ruta manual (42501 «origen_reservado»). Null si es otro error. */
+export function originRejection(err: unknown): NextResponse | null {
+    const e = err as { code?: string; message?: string } | null;
+    if (!e || !/origen_reservado/.test(String(e.message ?? ""))) return null;
+    return NextResponse.json({ ok: false, error: "origen_reservado" }, { status: 403 });
 }
 
 /**
@@ -138,7 +145,8 @@ export async function guardOverlap(opts: {
         // El rol se lee en el servidor (sesión + hostal_users); no se confía en datos del cliente.
         const auth = await requireUser();
         if (auth.ok && auth.role === "superadmin") {
-            return { notesLine: buildOverrideNote(auth.user.email ?? "superadmin") };
+            const actor = auth.user.email ?? "superadmin";
+            return { notesLine: buildOverrideNote(actor), actor };
         }
     }
 

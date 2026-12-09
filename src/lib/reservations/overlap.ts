@@ -67,14 +67,19 @@ export type ReservationShape = {
     status?: string | null;
     check_in?: string | null;
     check_out?: string | null;
+    hold_expires_at?: string | null;
 };
 
-/** True si la reserva ocupa una habitación: INTERNAL, con room_id y estado no ignorado. */
-export function blocksRoom(r: ReservationShape): boolean {
+/**
+ * True si la reserva ocupa una habitación: INTERNAL, con room_id, estado no ignorado y que no sea un pending con hold vencido
+ * (misma política que findOverlaps y hostal_free_rooms: un hold vencido no ocupa).
+ */
+export function blocksRoom(r: ReservationShape, now: Date = new Date()): boolean {
     if (r.room_id === null || r.room_id === undefined) return false;
     if (r.fulfillment_type !== "INTERNAL") return false;
     const status = String(r.status ?? "").trim().toLowerCase();
-    return !(IGNORED_STATUSES as readonly string[]).includes(status);
+    if ((IGNORED_STATUSES as readonly string[]).includes(status)) return false;
+    return !isExpiredHold({ id: 0, room_id: 0, status: r.status, check_in: "", check_out: "", hold_expires_at: r.hold_expires_at }, now);
 }
 
 const dayOf = (s: string | null | undefined) => String(s ?? "").slice(0, 10);
@@ -87,7 +92,9 @@ const dayOf = (s: string | null | undefined) => String(s ?? "").slice(0, 10);
  *   Si no cambió nada de eso no se valida, para que las reservas ya solapadas sigan editables.
  * - Cancelar (o cualquier estado ignorado) nunca se valida.
  */
-export function shouldValidateOverlap(prev: ReservationShape | null, next: ReservationShape): boolean {
+export function shouldValidateOverlap(prev: ReservationShape | null, nextIn: ReservationShape): boolean {
+    // El formulario no envía hold_expires_at: si falta, la reserva resultante conserva el de la guardada.
+    const next = prev && nextIn.hold_expires_at === undefined ? { ...nextIn, hold_expires_at: prev.hold_expires_at } : nextIn;
     if (!blocksRoom(next)) return false;
     if (!prev) return true;
     if (!blocksRoom(prev)) return true;
@@ -149,4 +156,33 @@ export function overlapMap<T extends MarkableReservation>(reservations: T[], now
         }
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// Origen reservado (LB-37B)
+// ---------------------------------------------------------------------------
+
+/**
+ * True si `source` es un origen de canal externo ("ical…" / "channel:…"). Ese origen lo establece SOLO la importación iCal en la base;
+ * las rutas manuales no lo aceptan (misma regla que el trigger hostal_guard_reservation_overlap).
+ */
+export function isReservedSource(source: string | null | undefined): boolean {
+    const s = String(source ?? "").trim().toLowerCase();
+    return s.startsWith("ical") || s.startsWith("channel:");
+}
+
+/**
+ * Decide qué origen escribe una edición manual. { error } = rechazar (origen de canal puesto a mano o intento de convertir una reserva
+ * importada en manual); { source } = valor a escribir (una reserva importada conserva su origen aunque el cliente envíe otro o nada).
+ */
+export function resolveManualSource(stored: string | null | undefined, incoming: string | null | undefined): { error: string } | { source: string | null } {
+    const reservedIn = isReservedSource(incoming);
+    const reservedStored = isReservedSource(stored);
+    if (reservedStored) {
+        // el origen de una reserva importada no se modifica desde las rutas manuales
+        if (incoming == null || String(incoming) === String(stored)) return { source: stored ?? null };
+        return { error: "origen_reservado" };
+    }
+    if (reservedIn) return { error: "origen_reservado" };
+    return { source: incoming ?? null };
 }

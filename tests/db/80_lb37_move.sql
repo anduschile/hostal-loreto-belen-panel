@@ -67,7 +67,10 @@ select pg_temp.ok(pg_temp.err(pg_temp.mv((select id from pg_temp.ctx), 4)) = 'ha
 select pg_temp.ok((select pg_temp.mv((select id from pg_temp.ctx), 4)->'conflicts'->0->>'status' = 'blocked'), 'el conflicto informado es el bloqueo (status blocked)');
 create table pg_temp.ic as select id from public.hostal_reservations where room_id = 4 and source = 'ical:booking';
 select pg_temp.ok(pg_temp.err(pg_temp.mv((select id from pg_temp.ic), 5)) = 'imported_channel' and pg_temp.room((select id from pg_temp.ic)) = 4, 'una reserva importada de un canal (ical:booking) NO se traslada');
+-- LB-37B: un origen de canal solo lo crea la importación iCal (que marca su transacción); el fixture reproduce esa marca.
+select set_config('hostal.ical_import', 'on', false);
 create table pg_temp.ic2 as select pg_temp.rsv('ICMAN', 4, 30, 32, 'confirmed', 'ical:airbnb') id;
+select set_config('hostal.ical_import', 'off', false);
 select pg_temp.ok(pg_temp.err(pg_temp.mv((select id from pg_temp.ic2), 5)) = 'imported_channel', 'una reserva de origen iCal que el personal confirmó a mano tampoco se traslada (source sigue siendo ical)');
 create table pg_temp.ic3 as select pg_temp.rsv('ICLNK', 4, 40, 42, 'confirmed', 'manual') id;
 insert into public.hostal_ical_events (calendar_id, uid, start_date, end_date, reservation_id) select id, 'vinculado-1', pg_temp.d(40), pg_temp.d(42), (select id from pg_temp.ic3) from pg_temp.cal where k = 'a4';

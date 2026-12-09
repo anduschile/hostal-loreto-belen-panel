@@ -293,10 +293,10 @@ function writeError(error: { message: string; code?: string; details?: string })
 }
 
 /**
- * `authorizedOverlap`: solo cuando el servidor ya verificó que quien escribe es superadmin y autorizó el solapamiento. Entonces se escribe con
+ * `overlapActor`: solo cuando el servidor ya verificó que quien escribe es superadmin y autorizó el solapamiento (identifica al actor para la auditoría de la base). Entonces se escribe con
  * hostal_reservation_write_overlap_authorized (solo service_role), que marca ÚNICAMENTE esa transacción para que el trigger acepte el cruce.
  */
-export async function createReservation(payload: any, opts: { authorizedOverlap?: boolean } = {}) {
+export async function createReservation(payload: any, opts: { overlapActor?: string | null } = {}) {
   const supabase = createClient();
   let dbPayload = mapToDb(payload);
 
@@ -305,8 +305,8 @@ export async function createReservation(payload: any, opts: { authorizedOverlap?
     dbPayload.code = generateCode();
   }
 
-  const { data, error } = opts.authorizedOverlap
-    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: null, p_row: dbPayload })
+  const { data, error } = opts.overlapActor
+    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: null, p_row: dbPayload, p_actor: opts.overlapActor })
     : await supabase
         .from(TABLE_NAME)
         .insert(dbPayload)
@@ -321,12 +321,12 @@ export async function createReservation(payload: any, opts: { authorizedOverlap?
   return data;
 }
 
-export async function updateReservation(id: number, payload: any, opts: { authorizedOverlap?: boolean } = {}) {
+export async function updateReservation(id: number, payload: any, opts: { overlapActor?: string | null } = {}) {
   const supabase = createClient();
   const dbPayload = mapToDb(payload);
 
-  const { data, error } = opts.authorizedOverlap
-    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: id, p_row: dbPayload })
+  const { data, error } = opts.overlapActor
+    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: id, p_row: dbPayload, p_actor: opts.overlapActor })
     : await supabase
         .from(TABLE_NAME)
         .update(dbPayload)

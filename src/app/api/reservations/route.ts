@@ -11,8 +11,8 @@ import {
     ReservationSchema,
     ReservationUpdateSchema,
 } from "@/lib/validators/reservations";
-import { guardOverlap, fetchStoredReservation, overlapRejection } from "@/lib/reservations/overlapGuard";
-import { appendNote } from "@/lib/reservations/overlap";
+import { guardOverlap, fetchStoredReservation, overlapRejection, originRejection } from "@/lib/reservations/overlapGuard";
+import { appendNote, isReservedSource, resolveManualSource } from "@/lib/reservations/overlap";
 import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
 
@@ -72,6 +72,11 @@ export async function POST(req: Request) {
 
         const parsed = ReservationSchema.parse(body);
 
+        // LB-37B: el origen de canal (ical:/channel:) lo establece solo la importación iCal, nunca una alta manual.
+        if (isReservedSource(parsed.source)) {
+            return NextResponse.json({ ok: false, error: "origen_reservado" }, { status: 403 });
+        }
+
         // Si es external, asegurar que room_id no rompa FK if using 0 or null?
         // En data layer `mapToDb` lo pasamos. Si la DB admite null, bien.
         // Si no, la DB fallará. Asumimos que la migración corrió y room_id es nullable.
@@ -91,7 +96,7 @@ export async function POST(req: Request) {
         const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry, checkOut: parsed.check_out });
         if ("body" in direct) return NextResponse.json(direct.body, { status: direct.status });
 
-        const created = await createReservation(parsed, { authorizedOverlap: guard.notesLine != null });
+        const created = await createReservation(parsed, { overlapActor: "actor" in guard ? guard.actor : null });
         const histVerification = "reason" in direct && direct.reason ? await recordHistoricalCreate(created.id, direct.reason as string, () => actorRef(auth.user)) : null;
 
         // --- TRIGGER PAGOS EXTERNOS ---
@@ -108,7 +113,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, data: created, ...(histVerification && histVerification !== "registrado" ? { doc_verification: histVerification } : {}) });
     } catch (e: any) {
         // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
-        const busy = overlapRejection(e);
+        const busy = overlapRejection(e) ?? originRejection(e);
         if (busy) return busy;
         return NextResponse.json(
             { ok: false, error: e.message },
@@ -137,6 +142,11 @@ export async function PUT(req: Request) {
         // Solo se valida si cambió habitación/fechas/estado hacia uno que bloquea.
         const prev = await fetchStoredReservation(parsed.id);
 
+        // LB-37B: el origen de canal no se escribe a mano ni se pierde: una reserva importada conserva su origen y una manual no puede adoptar uno de canal.
+        const src = resolveManualSource(prev?.source, parsed.source);
+        if ("error" in src) return NextResponse.json({ ok: false, error: src.error }, { status: 403 });
+        parsed.source = src.source;
+
         // LB-EMP-02A: el formulario también puede poner «checked_out»: misma comprobación documental, validada en el servidor.
         const gate = await guardCheckout({
             reservationId: parsed.id, prevStatus: prev?.status, nextStatus: parsed.status,
@@ -155,7 +165,7 @@ export async function PUT(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
-        const updated = await updateReservation(parsed.id, parsed, { authorizedOverlap: guard.notesLine != null });
+        const updated = await updateReservation(parsed.id, parsed, { overlapActor: "actor" in guard ? guard.actor : null });
 
         // --- TRIGGER PAGOS EXTERNOS (Actualización) ---
         if (parsed.fulfillment_type === 'EXTERNAL') {
@@ -171,7 +181,7 @@ export async function PUT(req: Request) {
         return NextResponse.json({ ok: true, data: updated, ...(gate.verification ? { doc_verification: gate.verification } : {}) });
     } catch (e: any) {
         // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
-        const busy = overlapRejection(e);
+        const busy = overlapRejection(e) ?? originRejection(e);
         if (busy) return busy;
         return NextResponse.json(
             { ok: false, error: e.message },
