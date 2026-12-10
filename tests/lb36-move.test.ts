@@ -29,7 +29,6 @@ function fakeDb(rows: Row[], hooks: { beforeAtomic?: () => void; failApply?: boo
         async findConflicts(q) {
             return findOverlaps(rows as any[], q).map((r: any) => ({ id: r.id, code: r.code ?? null, status: r.status, check_in: r.check_in, check_out: r.check_out, guest_name: "Huésped Ficticio" }));
         },
-        async atomicReschedule() { throw new Error("no usado en lb36"); },
         async atomicMove(a) {
             if (hooks.missingFn) throw new Error("hostal_move_reservation: Could not find the function public.hostal_move_reservation in the schema cache");
             if (hooks.failApply) throw new Error("boom");

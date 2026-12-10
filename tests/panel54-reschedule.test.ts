@@ -24,17 +24,16 @@ function fakeDb(rows: Row[], hooks: { beforeAtomic?: () => void; triggerBusy?: b
         async getReservation(id) { const r = rows.find((x) => x.id === id); return r ? { ...r } : null; },
         async getRooms() { return rooms; },
         async findConflicts(q) { return findOverlaps(rows as any[], q).map((r: any) => ({ id: r.id, code: r.code ?? null, status: r.status, check_in: r.check_in, check_out: r.check_out, guest_name: null })); },
-        async atomicMove() { throw new Error("no usado"); },
-        async atomicReschedule(a) {
+        // PANEL-55 A: el traslado (con o sin fechas) es SIEMPRE la RPC hostal_move_reservation; este fake aplica sus mismas reglas bajo una sola decisión.
+        async atomicMove(a) {
             hooks.beforeAtomic?.();
             const r = rows.find((x) => x.id === a.id)!;
-            // CAS: la sentencia solo afecta a la fila si sigue como se leyó
-            if (r.room_id !== a.expected.room_id || r.check_in !== a.expected.check_in || r.check_out !== a.expected.check_out || r.status !== a.expected.status || (r.notes ?? null) !== a.expected.notes) return { ok: false, error: "reserva_modificada" };
-            // trigger LB-37A/B (misma regla)
-            const c = findOverlaps(rows as any[], { room_id: a.toRoomId, check_in: a.toCheckIn, check_out: a.toCheckOut, exclude_id: r.id }) as any[];
+            if (r.room_id !== a.expected.room_id || r.check_in !== a.expected.check_in || r.check_out !== a.expected.check_out || (a.expected.status !== null && r.status !== a.expected.status)) return { ok: false, error: "reserva_modificada" };
+            const toIn = a.toCheckIn ?? r.check_in, toOut = a.toCheckOut ?? r.check_out;
+            const c = findOverlaps(rows as any[], { room_id: a.toRoomId, check_in: toIn, check_out: toOut, exclude_id: r.id }) as any[];
             if (c.length) return { ok: false, error: "habitacion_ocupada", reason: "occupied", conflicts: c.map((x) => ({ id: x.id, code: x.code ?? null, status: x.status, check_in: x.check_in, check_out: x.check_out, guest_name: null })) };
-            writes.push(Object.keys({ room_id: 0, check_in: 0, check_out: 0, nights: 0, notes: 0, updated_at: 0 }));
-            Object.assign(r, { room_id: a.toRoomId, check_in: a.toCheckIn, check_out: a.toCheckOut, nights: a.nights, notes: a.newNotes });
+            writes.push(Object.keys({ room_id: 0, check_in: 0, check_out: 0, ...(a.toCheckIn ? { nights: 0 } : {}), notes: 0, updated_at: 0 }));
+            Object.assign(r, { room_id: a.toRoomId, check_in: toIn, check_out: toOut, ...(a.toCheckIn ? { nights: nightsBetweenISO(toIn, toOut) } : {}), notes: r.notes ? r.notes + "\n" + a.note : a.note });
             return { ok: true };
         },
     };
@@ -83,11 +82,13 @@ test("solapamiento real de un día se rechaza", async () => {
     assert.equal(r.status, 409);
 });
 
-test("vertical (otra habitación, mismas fechas) = traslado clásico; fechas iguales a las actuales no activan la ruta de fechas", async () => {
+test("vertical (otra habitación, mismas fechas) = traslado clásico; fechas iguales a las actuales no activan el cambio de fechas", async () => {
     const rows = [base()];
-    const r: any = await mv(rows, { toRoomId: 2, toCheckIn: "2027-03-10", toCheckOut: "2027-03-13" });
-    // sin atomicMove en este fake: llega a la ruta clásica (prueba que NO usó atomicReschedule)
-    assert.equal(r.ok, false); assert.equal(r.status, 500); assert.equal(rows[0].room_id, 1);
+    const { deps, writes } = fakeDb(rows);
+    const r: any = await moveReservation({ id: 10, toRoomId: 2, toCheckIn: "2027-03-10", toCheckOut: "2027-03-13", actor: "x" }, deps);
+    assert.equal(r.ok, true); assert.equal(rows[0].room_id, 2); assert.equal(rows[0].nights, 3);
+    assert.equal(writes[0].includes("nights"), false); // sin cambio de fechas no se reescribe nights
+    assert.equal(r.data.dates_changed, undefined);
 });
 
 test("diagonal: otra habitación y nuevas fechas -> una sola escritura con room_id+fechas+noches+notas (nunca el importe)", async () => {
@@ -128,11 +129,15 @@ test("sin cambios: misma habitación y mismas fechas -> same_room, no escribe; f
 
 test("concurrencia: la reserva se modifica entre la lectura y la escritura -> 409 reserva_modificada; otra ocupa el destino -> 409 habitacion_ocupada", async () => {
     const a = [base()];
-    const r1: any = await mv(a, { toCheckIn: "2027-03-20", toCheckOut: "2027-03-23" }, { beforeAtomic: () => { a[0].notes = "editada por otro"; } });
-    assert.equal(r1.status, 409); assert.equal(r1.error, "reserva_modificada"); assert.equal(a[0].check_in, "2027-03-10");
+    const r1: any = await mv(a, { toCheckIn: "2027-03-20", toCheckOut: "2027-03-23" }, { beforeAtomic: () => { a[0].check_in = "2027-03-09"; a[0].check_out = "2027-03-12"; } });
+    assert.equal(r1.status, 409); assert.equal(r1.error, "reserva_modificada"); assert.equal(a[0].check_in, "2027-03-09");
     const b = [base()];
     const r2: any = await mv(b, { toCheckIn: "2027-03-20", toCheckOut: "2027-03-23" }, { beforeAtomic: () => { b.push(base({ id: 30, code: "Z", check_in: "2027-03-21", check_out: "2027-03-22" })); } });
     assert.equal(r2.status, 409); assert.equal(r2.error, "habitacion_ocupada"); assert.equal(b[0].check_in, "2027-03-10");
+    // otro operador cambia el ESTADO entre la lectura y la escritura: la base lo detecta (p_expected_status)
+    const c = [base()];
+    const r3: any = await mv(c, { toCheckIn: "2027-03-20", toCheckOut: "2027-03-23" }, { beforeAtomic: () => { c[0].status = "pending"; } });
+    assert.equal(r3.status, 409); assert.equal(r3.error, "reserva_modificada"); assert.equal(c[0].check_in, "2027-03-10");
 });
 
 test("opciones con fechas destino: la propia habitación sale disponible si cambian las fechas y no hay conflicto; datos recalculados en cada consulta", async () => {
@@ -153,4 +158,13 @@ test("historial: textos de nota (traslado con fechas y edición de fechas con av
     assert.match(buildRescheduleNote({ room: "A", check_in: "2027-03-10", check_out: "2027-03-13" }, { room: "B", check_in: "2027-03-20", check_out: "2027-03-23" }, "X", d), /A → B por X el 01\/03\/2027 12:00: fechas/);
     assert.match(buildDatesEditNote({ check_in: "2027-03-10", check_out: "2027-03-13" }, { check_in: "2027-03-10", check_out: "2027-03-15" }, "X", d), /\(3 → 5 noches\); importe acordado sin recalcular: revisar/);
     assert.doesNotMatch(buildDatesEditNote({ check_in: "2027-03-10", check_out: "2027-03-13" }, { check_in: "2027-03-12", check_out: "2027-03-15" }, "X", d), /sin recalcular/);
+});
+
+test("PANEL-55 A: no existe ninguna ruta alternativa de traslado con fechas (nada de UPDATE directo ni atomicReschedule en el servicio de traslado)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const svc = readFileSync(new URL("../src/lib/reservations/moveService.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(svc, /atomicReschedule|rescheduleReservation/);
+    assert.doesNotMatch(svc, /\.update\(/);
+    assert.match(svc, /rpc\("hostal_move_reservation"/);
+    assert.match(svc, /p_to_in/);
 });

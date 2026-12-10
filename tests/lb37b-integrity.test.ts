@@ -12,7 +12,7 @@ type Call = { kind: "rpc" | "update" | "insert"; name: string; args?: any };
 let calls: Call[] = [];
 let dbError: any = null;                // error que devuelve la base al escribir
 const state: { role: string } = { role: "recepcion" };
-const row: any = { id: 77, code: "RES-FICT", status: "confirmed", room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", fulfillment_type: "INTERNAL", source: "manual", hold_expires_at: null, notes: null };
+const row: any = { id: 77, updated_at: "2026-12-09T10:00:00.000000+00:00", code: "RES-FICT", status: "confirmed", room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", fulfillment_type: "INTERNAL", source: "manual", hold_expires_at: null, notes: null };
 const pristine = { ...row };
 let overlapRows: any[] = [];
 
@@ -43,7 +43,7 @@ beforeEach(() => { calls = []; dbError = null; overlapRows = []; state.role = "r
 const load = async (rel: string) => import(new URL(`../src/app/api/${rel}`, import.meta.url).href);
 const lib = async (rel: string) => import(new URL(`../src/lib/reservations/${rel}`, import.meta.url).href);
 const req = (method: string, body: unknown) => new Request("https://hostal.example.invalid/api/reservations", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const payload = { guest_id: 1, room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", status: "confirmed", fulfillment_type: "INTERNAL", adults: 2, children: 0, total_price: 1, source: "manual" };
+const payload = { expected_updated_at: "2026-12-09T10:00:00.000000+00:00", guest_id: 1, room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", status: "confirmed", fulfillment_type: "INTERNAL", adults: 2, children: 0, total_price: 1, source: "manual" };
 const clash = [{ id: 9, room_id: 5, code: "R9", status: "confirmed", check_in: "2026-12-21", check_out: "2026-12-23", fulfillment_type: "INTERNAL", hold_expires_at: null, hostal_guests: null }];
 const writes = () => calls.filter((c) => c.kind !== undefined && (c.kind === "insert" || c.kind === "update" || c.kind === "rpc"));
 const HOURS = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();

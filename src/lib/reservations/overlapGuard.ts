@@ -74,9 +74,9 @@ export async function findConflicts(q: Query): Promise<OverlapConflict[]> {
 /** Fila guardada de una reserva (solo lo necesario para decidir si hay que validar). */
 export async function fetchStoredReservation(
     id: number
-): Promise<(ReservationShape & { id: number; notes: string | null; source: string | null; company_id: number | null; guest_id: number | null; companions_json: unknown; adults: number | null; children: number | null }) | null> {
+): Promise<(ReservationShape & { id: number; updated_at?: string | null; notes: string | null; source: string | null; company_id: number | null; guest_id: number | null; companions_json: unknown; adults: number | null; children: number | null }) | null> {
     const supabase = createClient();
-    const cols = "id, room_id, fulfillment_type, status, check_in, check_out, notes, source, company_id, guest_id, companions_json, adults, children";
+    const cols = "id, room_id, fulfillment_type, status, check_in, check_out, notes, source, company_id, guest_id, companions_json, adults, children, updated_at";
     // hold_expires_at: un pending con hold vencido no ocupa; al confirmarlo hay que revalidar (LB-37B).
     let { data, error } = await supabase.from("hostal_reservations").select(`${cols}, hold_expires_at`).eq("id", id).maybeSingle();
     if (error && /hold_expires_at/i.test(error.message)) ({ data, error } = await supabase.from("hostal_reservations").select(cols).eq("id", id).maybeSingle());

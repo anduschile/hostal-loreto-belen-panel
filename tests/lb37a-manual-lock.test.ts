@@ -13,7 +13,7 @@ let calls: Call[] = [];
 let busy = false;                       // la base «rechaza» la escritura con 23P01 (otra operación ocupó la habitación)
 const state: { role: string } = { role: "recepcion" };
 const BUSY = { message: "habitacion_ocupada", code: "23P01", details: JSON.stringify([{ id: 9, code: "R9", status: "confirmed", check_in: "2026-12-20", check_out: "2026-12-22", guest_name: null }]) };
-const row = { id: 77, code: "RES-FICT", status: "confirmed", room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", fulfillment_type: "INTERNAL" };
+const row = { id: 77, updated_at: "2026-12-09T10:00:00.000000+00:00", code: "RES-FICT", status: "confirmed", room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", fulfillment_type: "INTERNAL" };
 let overlapRows: any[] = [];            // lo que ve la validación previa de la aplicación
 
 function builder(table: string): any {
@@ -42,7 +42,7 @@ beforeEach(() => { calls = []; busy = false; overlapRows = []; state.role = "rec
 
 const load = async (rel: string) => import(new URL(`../src/app/api/${rel}`, import.meta.url).href);
 const post = (method: string, body: unknown) => new Request("https://hostal.example.invalid/api/reservations", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const payload = { guest_id: 1, room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", status: "confirmed", fulfillment_type: "INTERNAL", adults: 2, children: 0, total_price: 1, source: "manual" };
+const payload = { expected_updated_at: "2026-12-09T10:00:00.000000+00:00", guest_id: 1, room_id: 5, check_in: "2026-12-20", check_out: "2026-12-22", status: "confirmed", fulfillment_type: "INTERNAL", adults: 2, children: 0, total_price: 1, source: "manual" };
 const clash = [{ id: 9, room_id: 5, code: "R9", status: "confirmed", check_in: "2026-12-21", check_out: "2026-12-23", fulfillment_type: "INTERNAL", hold_expires_at: null, hostal_guests: null }];
 
 test("overlapRejection traduce 23P01 / habitacion_ocupada a 409 con los conflictos; otro error → null", async () => {

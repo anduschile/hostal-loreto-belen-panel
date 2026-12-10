@@ -16,6 +16,12 @@ import { appendNote, isReservedSource, resolveManualSource } from "@/lib/reserva
 import { buildDatesEditNote, nightsBetweenISO } from "@/lib/reservations/move";
 import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
+import { VERSION_CONFLICT_CODE, VERSION_CONFLICT_MESSAGE, VERSION_REQUIRED_CODE, isVersionConflict, parseExpectedVersion, sameVersion } from "@/lib/reservations/version";
+
+/** PANEL-55 C: 409 con código identificable; no se escribió nada. */
+function versionConflictResponse() {
+    return NextResponse.json({ ok: false, error: "reserva_modificada", code: VERSION_CONFLICT_CODE, message: VERSION_CONFLICT_MESSAGE }, { status: 409 });
+}
 
 export const dynamic = "force-dynamic";
 
@@ -140,8 +146,17 @@ export async function PUT(req: Request) {
 
         const parsed = ReservationUpdateSchema.parse(body);
 
+        // PANEL-55 C: la edición exige la versión (updated_at) de la reserva que el operador cargó. Sin ella no se escribe (falla cerrado): un cliente antiguo o una
+        // petición manual no puede sobrescribir en silencio. La comprobación definitiva es atómica en la escritura (abajo); esta es solo la salida temprana sin efectos.
+        const expectedVersion = parseExpectedVersion(body.expected_updated_at);
+        if (!expectedVersion) {
+            return NextResponse.json({ ok: false, error: "version_requerida", code: VERSION_REQUIRED_CODE, message: "Falta la versión de la reserva: recargue la página y vuelva a abrir el formulario." }, { status: 428 });
+        }
+
         // Solo se valida si cambió habitación/fechas/estado hacia uno que bloquea.
         const prev = await fetchStoredReservation(parsed.id);
+        if (!prev) return NextResponse.json({ ok: false, error: "reserva_inexistente" }, { status: 404 });
+        if (!sameVersion(prev.updated_at, expectedVersion)) return versionConflictResponse();
 
         // LB-37B: el origen de canal no se escribe a mano ni se pierde: una reserva importada conserva su origen y una manual no puede adoptar uno de canal.
         const src = resolveManualSource(prev?.source, parsed.source);
@@ -177,7 +192,7 @@ export async function PUT(req: Request) {
             }
         }
 
-        const updated = await updateReservation(parsed.id, parsed, { overlapActor: "actor" in guard ? guard.actor : null });
+        const updated = await updateReservation(parsed.id, parsed, { overlapActor: "actor" in guard ? guard.actor : null, expectedUpdatedAt: expectedVersion });
 
         // --- TRIGGER PAGOS EXTERNOS (Actualización) ---
         if (parsed.fulfillment_type === 'EXTERNAL') {
@@ -193,6 +208,8 @@ export async function PUT(req: Request) {
         return NextResponse.json({ ok: true, data: updated, ...(durationChanged ? { warning: "duration_changed" } : {}), ...(gate.verification ? { doc_verification: gate.verification } : {}) });
     } catch (e: any) {
         // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
+        if (isVersionConflict(e)) return versionConflictResponse();
+        if (e?.code === "NOT_FOUND") return NextResponse.json({ ok: false, error: "reserva_inexistente" }, { status: 404 });
         const busy = overlapRejection(e) ?? originRejection(e);
         if (busy) return busy;
         return NextResponse.json(

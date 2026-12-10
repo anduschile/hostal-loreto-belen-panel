@@ -7,10 +7,10 @@
 // La validación final la hace el servidor (y la base, bajo el candado compartido).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, X, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { ArrowRight, X, AlertTriangle, Loader2 } from "lucide-react";
 import type { CalendarReservation } from "@/lib/data/calendar";
 import type { HostalRoom } from "@/types/hostal";
-import { MOVE_REASON_TEXT, addDaysISO, isIsoDay, nightsBetweenISO, paxOf, roomCapacity, type MoveReason } from "@/lib/reservations/move";
+import { MOVE_REASON_TEXT, addDaysISO, capacityBreakdown, capacityNotice, isIsoDay, nightsBetweenISO, paxOf, roomCapacity, type MoveReason } from "@/lib/reservations/move";
 import type { RoomOption } from "@/lib/reservations/moveService";
 import { formatCurrencyCLP } from "@/lib/formatters";
 
@@ -82,13 +82,15 @@ export default function MoveReservationDialog({ reservation, rooms, initialTarge
 
     const targetOption = targetId === "" || verifying ? null : options?.get(Number(targetId)) ?? null;
     const sameSpot = targetId !== "" && Number(targetId) === reservation.room_id && !datesChanged;
-    const canConfirm = !saving && !verifying && !!options && checkInValid && targetId !== "" && !sameSpot && targetOption?.ok === true && !movableReason;
+    // PANEL-55: avisos de capacidad. Capacidad insuficiente bloquea (además de lo que ya decide el servidor); una reducción compatible solo informa.
+    const capNotice = capacityNotice(reservation, fromRoom, toRoom);
+    const canConfirm = !saving && !verifying && !!options && checkInValid && targetId !== "" && !sameSpot && targetOption?.ok === true && !movableReason && capNotice.kind !== "insufficient";
 
     const roomLabel = (r: HostalRoom) => {
         const o = optionsKey === currentKey ? options?.get(r.id) : undefined;
         const base = r.id === reservation.room_id ? " — actual" : "";
         const suffix = !o ? "" : o.ok ? (r.id === reservation.room_id ? " — actual, disponible" : " — disponible") : ` — ${MOVE_REASON_TEXT[o.reason ?? "occupied"]}`;
-        return `${r.name} (${r.room_type}, cap. ${roomCapacity(r)})${suffix || base}`;
+        return `${r.name} (${r.room_type}, cap. ${roomCapacity(r)}: ${capacityBreakdown(r)})${suffix || base}`;
     };
 
     // Las habitaciones archivadas no se ofrecen como destino.
@@ -195,20 +197,26 @@ export default function MoveReservationDialog({ reservation, rooms, initialTarge
                     <div className="grid grid-cols-3 gap-3">
                         <div><p className="text-[10px] font-bold uppercase text-gray-400">Noches</p><p className="font-medium" data-testid="move-nights">{nights}</p></div>
                         <div><p className="text-[10px] font-bold uppercase text-gray-400">Importe conservado</p><p className="font-medium" data-testid="move-amount">{formatCurrencyCLP(reservation.total_price)}</p></div>
-                        <div><p className="text-[10px] font-bold uppercase text-gray-400">Ocupación</p><p className="font-medium">{pax} {pax === 1 ? "persona" : "personas"}{toRoom ? ` / cap. ${roomCapacity(toRoom)}` : ""}</p></div>
+                        <div><p className="text-[10px] font-bold uppercase text-gray-400">Ocupación</p><p className="font-medium" data-testid="move-occupancy">{pax} {pax === 1 ? "persona" : "personas"}{toRoom ? ` / cap. ${roomCapacity(toRoom)}` : ""}</p>{toRoom && <p className="text-[11px] text-gray-500" data-testid="move-capacity-detail">{capacityBreakdown(toRoom)}</p>}</div>
                     </div>
 
                     {verifying && (
                         <p className="flex items-center gap-2 text-gray-500" data-testid="move-verifying"><Loader2 size={14} className="animate-spin" />Verificando disponibilidad con las fechas nuevas…</p>
                     )}
                     {sameSpot && <p className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-gray-600" data-testid="move-nochange">Sin cambios: elija otra habitación u otra fecha de entrada.</p>}
-                    {toRoom && targetOption?.ok && pax < roomCapacity(toRoom) && (
-                        <p className="flex gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-900">
-                            <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
-                            La ocupación ({pax}) es menor que la capacidad de la habitación ({roomCapacity(toRoom)}). Se mantiene el importe acordado.
+                    {capNotice.kind === "reduction" && toRoom && (
+                        <p className="flex gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900" data-testid="move-capacity-reduction">
+                            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                            La habitación nueva tiene menor capacidad ({capNotice.toCapacity} personas, {capacityBreakdown(toRoom)}) que la actual ({capNotice.fromCapacity}). La ocupación ({capNotice.pax}) es compatible. Se mantiene el importe acordado.
                         </p>
                     )}
-                    {targetOption && !targetOption.ok && !sameSpot && (
+                    {capNotice.kind === "insufficient" && toRoom && (
+                        <div className="flex gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-red-800" role="alert" data-testid="move-capacity-insufficient">
+                            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                            Capacidad insuficiente: la reserva tiene {capNotice.pax} {capNotice.pax === 1 ? "persona" : "personas"} y la habitación admite {capNotice.toCapacity} ({capacityBreakdown(toRoom)}). No se puede confirmar.
+                        </div>
+                    )}
+                    {targetOption && !targetOption.ok && !sameSpot && !(targetOption.reason === "capacity" && capNotice.kind === "insufficient") && (
                         <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-800" data-testid="move-blocked">
                             <p className="flex gap-2 font-semibold"><AlertTriangle size={16} className="mt-0.5 shrink-0" />{MOVE_REASON_TEXT[targetOption.reason ?? "occupied"]}</p>
                             {targetOption.conflicts?.map((c) => (

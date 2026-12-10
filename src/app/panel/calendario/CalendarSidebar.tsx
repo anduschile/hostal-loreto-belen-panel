@@ -1,6 +1,7 @@
 "use client";
 
 import { CalendarRoom } from "@/lib/data/calendar";
+import { capacityShort, capacityTitle } from "@/lib/reservations/move";
 import { User, BedDouble, Users } from "lucide-react"; // Assuming lucide-react is available, common in shadcn/next stacks. 
 // If not available, I will use text/emoji or svg. Since I can't be 100% sure, I'll use SVGs directly to be safe and "Professional".
 
@@ -43,9 +44,9 @@ export default function CalendarSidebar({ rooms, rowHeight }: Props) {
                             <span className="text-[10px] uppercase font-semibold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
                                 {room.type}
                             </span>
-                            <div className="flex items-center gap-0.5 ml-auto" title={`Capacidad: ${room.capacity}`}>
+                            <div className="flex items-center gap-0.5 ml-auto" title={`Capacidad: ${capacityTitle({ capacity_adults: room.capacity, capacity_children: room.capacity_children })}`} data-testid="room-capacity">
                                 <IconPerson />
-                                <span className="text-xs text-gray-500">{room.capacity}</span>
+                                <span className="text-xs text-gray-500">{capacityShort({ capacity_adults: room.capacity, capacity_children: room.capacity_children })}</span>
                             </div>
                         </div>
                     </div>

@@ -146,6 +146,7 @@ export async function getReservations(filters: ReservationFilters = {}) {
       discount_type_snapshot,
       discount_value_snapshot,
       credit_days_snapshot,
+      updated_at,
       hostal_rooms ( id, name, room_type, code ),
       hostal_guests ( id, full_name, phone, email, document_id ),
       hostal_companies ( id, name )
@@ -275,6 +276,7 @@ export async function getReservationById(id: number) {
       discount_type_snapshot,
       discount_value_snapshot,
       credit_days_snapshot,
+      updated_at,
       hostal_rooms ( id, name, room_type, code ),
       hostal_guests ( id, full_name, phone, email, document_id ),
       hostal_companies ( id, name )
@@ -327,24 +329,41 @@ export async function createReservation(payload: any, opts: { overlapActor?: str
   return data;
 }
 
-export async function updateReservation(id: number, payload: any, opts: { overlapActor?: string | null } = {}) {
+/**
+ * `expectedUpdatedAt` (PANEL-55 C): versión de la reserva que el operador cargó. Si se indica, la escritura es CONDICIONAL en la misma sentencia
+ * (UPDATE ... WHERE id = ? AND updated_at = ?; con solapamiento autorizado, el mismo control dentro de la RPC): si otra persona la cambió antes, no se
+ * escribe nada y se lanza un error con code "VERSION_CONFLICT" (la ruta lo traduce a 409). No hay consulta previa desprotegida.
+ */
+export async function updateReservation(id: number, payload: any, opts: { overlapActor?: string | null; expectedUpdatedAt?: string | null } = {}) {
   const supabase = createClient();
   const dbPayload = mapToDb(payload);
+  const expected = opts.expectedUpdatedAt ?? null;
 
-  const { data, error } = opts.overlapActor
-    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: id, p_row: dbPayload, p_actor: opts.overlapActor })
-    : await supabase
-        .from(TABLE_NAME)
-        .update(dbPayload)
-        .eq("id", id)
-        .select()
-        .single();
+  if (opts.overlapActor) {
+    const { data, error } = await supabase.rpc("hostal_reservation_write_overlap_authorized", {
+      p_id: id, p_row: dbPayload, p_actor: opts.overlapActor, ...(expected ? { p_expected_updated_at: expected } : {}),
+    });
+    if (error) {
+      if (/reserva_modificada/.test(error.message ?? "")) throw Object.assign(new Error("reserva_modificada"), { code: "VERSION_CONFLICT" });
+      console.error("Error updateReservation:", error);
+      throw writeError(error);
+    }
+    return data;
+  }
 
+  let q = supabase.from(TABLE_NAME).update(dbPayload).eq("id", id);
+  if (expected) q = q.eq("updated_at", expected);
+  const { data, error } = await q.select().maybeSingle();
   if (error) {
     console.error("Error updateReservation:", error);
     throw writeError(error);
   }
-
+  if (!data) {
+    // 0 filas: o la reserva ya no existe o cambió desde que se cargó el formulario (la sentencia no escribió nada).
+    const { data: still } = await supabase.from(TABLE_NAME).select("id").eq("id", id).maybeSingle();
+    if (still && expected) throw Object.assign(new Error("reserva_modificada"), { code: "VERSION_CONFLICT" });
+    throw Object.assign(new Error("reserva_inexistente"), { code: "NOT_FOUND" });
+  }
   return data;
 }
 

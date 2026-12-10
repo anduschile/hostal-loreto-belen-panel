@@ -52,7 +52,7 @@ const load = async (path: string) => {
     return import(existsSync(fileURLToPath(ts)) ? ts.href : new URL(`../src/app/api/${path}/route.tsx`, import.meta.url).href);
 };
 
-const SUMMARY = { id: 7, code: "R7", status: "checked_in", check_in: "2026-12-01", check_out: "2026-12-03", company_id: 5, guest_id: 11, adults: 1, children: 0, invoice_status: "pending", fulfillment_type: "INTERNAL",
+const SUMMARY = { id: 7, updated_at: "2026-12-09T10:00:00.000000+00:00", code: "R7", status: "checked_in", check_in: "2026-12-01", check_out: "2026-12-03", company_id: 5, guest_id: 11, adults: 1, children: 0, invoice_status: "pending", fulfillment_type: "INTERNAL",
     company_name_snapshot: "Empresa Ficticia", companions_json: [{ name: "Acompañante Ficticio", guest_id: 12 }, { name: "Sin id" }], hostal_rooms: { code: "101" }, hostal_guests: { full_name: "Titular Ficticio" }, hostal_companies: { name: "Empresa Ficticia" } };
 
 test("roles: housekeeping, inactivo y sin sesión no llegan a la base en NINGUNA ruta documental", async () => {
@@ -300,7 +300,7 @@ test("recuperación: «Reintentar verificación» resuelve la pendiente; solo re
 
 test("SERVIDOR: PUT /api/reservations (formulario) también exige la revisión al pasar a checked_out", async () => {
     const reservations = await load("reservations");
-    const form = { id: 7, guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
+    const form = { id: 7, expected_updated_at: "2026-12-09T10:00:00.000000+00:00", guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
     reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; rpcData = PENDING;
     const res = await reservations.PUT(req("PUT", form), ctx());
     assert.equal(res.status, 409);
@@ -321,7 +321,7 @@ test("SERVIDOR: PUT /api/reservations (formulario) también exige la revisión a
 // ---------------------------------------------------------------------------------------------------------------------------
 test("P26 PUT /api/reservations: cambiar la empresa Y registrar el check-out en la misma edición se rechaza (la comprobación debe corresponder al estado efectivo)", async () => {
     const reservations = await load("reservations");
-    const form = { id: 7, guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
+    const form = { id: 7, expected_updated_at: "2026-12-09T10:00:00.000000+00:00", guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0 };
     for (const company_id of [9, null]) {
         reset(); as("recepcion"); tables = { hostal_reservations: { ...SUMMARY, room_id: 3 } }; rpcData = { hostal_emp_checkout_review: { data: { result: "completo", missing: { tracked: true, commercial_missing: [], ceco_missing: false, tax_pending: true } }, error: null } };
         const res = await reservations.PUT(req("PUT", { ...form, company_id, doc_review: { acknowledged: true, justification: "Observación suficiente aquí" } }), ctx());
@@ -459,7 +459,7 @@ test("P27 POST /api/reservations: crear DIRECTAMENTE en checked_out se rechaza s
 
 test("P27 PUT /api/reservations: cambiar titular, acompañantes u ocupantes Y registrar el check-out en la misma edición se rechaza; sin cambio de pasajeros se comprueba normal", async () => {
     const reservations = await load("reservations");
-    const form = { id: 7, guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0, companions_json: [{ name: "Acompañante Ficticio", guest_id: 12 }, { name: "Sin id" }] };
+    const form = { id: 7, expected_updated_at: "2026-12-09T10:00:00.000000+00:00", guest_id: 11, room_id: 3, company_id: 5, check_in: "2026-12-01", check_out: "2026-12-03", status: "checked_out", fulfillment_type: "INTERNAL", total_price: 0, adults: 1, children: 0, companions_json: [{ name: "Acompañante Ficticio", guest_id: 12 }, { name: "Sin id" }] };
     const complete = { hostal_emp_checkout_review: { data: { result: "completo", missing: { tracked: true, commercial_missing: [], ceco_missing: false, tax_pending: true } }, error: null } };
     const changes: Record<string, any> = {
         titular: { guest_id: 15 }, ocupantes: { adults: 2 }, niños: { children: 1 },

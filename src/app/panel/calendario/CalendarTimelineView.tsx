@@ -7,7 +7,7 @@ import { CalendarData, CalendarReservation } from "@/lib/data/calendar";
 import CalendarExternalCell from "./CalendarExternalCell";
 import { EXTERNAL_ROOM_ID } from "@/lib/data/calendar";
 import ReservationBlock from "./ReservationBlock";
-import { reservationMovability, addDaysISO, nightsBetweenISO } from "@/lib/reservations/move";
+import { reservationMovability, addDaysISO, nightsBetweenISO, capacityShort, capacityTitle } from "@/lib/reservations/move";
 
 type ViewMode = "day" | "week";
 
@@ -180,9 +180,9 @@ export default function CalendarTimelineView({
                                             <span className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border ${isExternal ? 'bg-purple-50 text-purple-700 border-purple-100' : 'bg-blue-50 text-blue-600 border-blue-100'}`}>
                                                 {room.type}
                                             </span>
-                                            <span className="text-[10px] text-gray-500 flex items-center gap-1" title="Capacidad">
+                                            <span className="text-[10px] text-gray-500 flex items-center gap-1" title={`Capacidad: ${capacityTitle({ capacity_adults: room.capacity, capacity_children: room.capacity_children })}`}>
                                                 <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-gray-100 border border-gray-200 text-[9px] font-medium">
-                                                    {room.capacity ?? "-"}
+                                                    {room.capacity == null ? "-" : capacityShort({ capacity_adults: room.capacity, capacity_children: room.capacity_children })}
                                                 </span>
                                             </span>
                                         </div>

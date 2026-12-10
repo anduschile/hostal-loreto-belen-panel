@@ -97,6 +97,53 @@ export function roomCapacity(room: Pick<MoveRoom, "capacity_adults" | "capacity_
     return Number(room.capacity_adults ?? 0) + Number(room.capacity_children ?? 0);
 }
 
+/**
+ * PANEL-55 — Capacidad de una habitación. Son DOS datos guardados y ambos cuentan para alojar (misma regla que la disponibilidad pública y el traslado):
+ *   · capacity_adults   = adultos de la capacidad nominal («doble» = 2);
+ *   · capacity_children = plaza adicional para niños (hoy 1 en todas).
+ * Capacidad TOTAL (máximo de personas) = adultos + niños. El calendario mostraba solo los adultos y el diálogo el total: ahora ambos usan estas funciones.
+ */
+export function capacityBreakdown(room: Pick<MoveRoom, "capacity_adults" | "capacity_children">): string {
+    const a = Number(room.capacity_adults ?? 0), c = Number(room.capacity_children ?? 0);
+    return c > 0 ? `${a} ${a === 1 ? "adulto" : "adultos"} + ${c} ${c === 1 ? "niño" : "niños"}` : `${a} ${a === 1 ? "adulto" : "adultos"}`;
+}
+/** Forma corta para tarjetas estrechas: «2+1» (adultos+niños) o «2». */
+export function capacityShort(room: Pick<MoveRoom, "capacity_adults" | "capacity_children">): string {
+    const a = Number(room.capacity_adults ?? 0), c = Number(room.capacity_children ?? 0);
+    return c > 0 ? `${a}+${c}` : String(a);
+}
+/** Texto completo con el máximo de personas, para tooltips: «2 adultos + 1 niño (máx. 3 personas)». */
+export function capacityTitle(room: Pick<MoveRoom, "capacity_adults" | "capacity_children">): string {
+    const t = roomCapacity(room);
+    return `${capacityBreakdown(room)} (máx. ${t} ${t === 1 ? "persona" : "personas"})`;
+}
+
+export type CapacityNotice =
+    | { kind: "none" }
+    | { kind: "reduction"; pax: number; fromCapacity: number; toCapacity: number }
+    | { kind: "insufficient"; pax: number; toCapacity: number };
+
+/**
+ * Qué avisar sobre la capacidad en el diálogo de traslado (solo presentación; el servidor y la base siguen validando igual):
+ *   · ocupación mayor que la capacidad destino        → "insufficient" (error, bloquea la confirmación);
+ *   · destino de MENOR capacidad que el origen, con ocupación compatible → "reduction" (advertencia informativa);
+ *   · misma capacidad o mayor (incluye cambiar solo las fechas en la misma habitación) → "none" (sin aviso).
+ */
+export function capacityNotice(
+    r: Pick<MoveReservation, "adults" | "children">,
+    fromRoom: Pick<MoveRoom, "capacity_adults" | "capacity_children"> | null | undefined,
+    toRoom: Pick<MoveRoom, "capacity_adults" | "capacity_children"> | null | undefined
+): CapacityNotice {
+    if (!toRoom) return { kind: "none" };
+    const pax = paxOf(r), to = roomCapacity(toRoom);
+    if (pax > to) return { kind: "insufficient", pax, toCapacity: to };
+    if (fromRoom) {
+        const from = roomCapacity(fromRoom);
+        if (to < from) return { kind: "reduction", pax, fromCapacity: from, toCapacity: to };
+    }
+    return { kind: "none" };
+}
+
 /** ¿Se puede trasladar esta reserva (con independencia del destino)? */
 export function reservationMovability(r: MoveReservation): MoveVerdict {
     if (isImportedChannelReservation(r)) return { ok: false, reason: "imported_channel" };

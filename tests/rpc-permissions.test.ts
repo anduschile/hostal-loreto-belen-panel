@@ -131,14 +131,15 @@ test("los parámetros que envía la API coinciden con la firma de la función ve
 });
 
 test("LB-37: los parámetros del traslado coinciden con la firma versionada y la función no es ejecutable por anon/authenticated", () => {
-    const mig = read("supabase/migrations/20261208120000_lb36_move_reservation.sql");
+    // PANEL-55 A reemplazó la firma de LB-36/LB-37A (6 argumentos) por una de 9 (con fechas); la vigente es la última.
+    const mig = read("supabase/migrations/20261210120000_panel55a_move_with_dates.sql");
     const sig = mig.match(/create or replace function public\.hostal_move_reservation\(([\s\S]*?)\)\s*returns/i)![1];
     const declared = [...sig.matchAll(/(p_\w+)\s+\w+/g)].map((m) => m[1]).sort();
     const svc = read("src/lib/reservations/moveService.ts");
     const call = svc.match(/rpc\("hostal_move_reservation",\s*\{([\s\S]*?)\}\)/)![1];
     const sent = [...call.matchAll(/(p_\w+):/g)].map((m) => m[1]).sort();
     assert.deepEqual(sent, declared);
-    assert.match(mig, /revoke execute on function public\.hostal_move_reservation\(bigint, bigint, bigint, date, date, text\) from public, anon, authenticated/);
-    assert.match(mig, /grant execute on function public\.hostal_move_reservation\(bigint, bigint, bigint, date, date, text\) to service_role/);
+    assert.match(mig, /revoke execute on function public\.hostal_move_reservation\(bigint, bigint, bigint, date, date, text, date, date, text\) from public, anon, authenticated/);
+    assert.match(mig, /grant execute on function public\.hostal_move_reservation\(bigint, bigint, bigint, date, date, text, date, date, text\) to service_role/);
     assert.match(mig, /security definer set search_path = pg_catalog, public/);
 });
