@@ -12,7 +12,12 @@ export type MoveReason =
     | "room_out_of_service"
     | "room_archived"
     | "capacity"
-    | "occupied";
+    | "occupied"
+    // PANEL-54: traslado con cambio de fechas
+    | "no_changes"
+    | "invalid_dates"
+    | "duration_changed"
+    | "checked_in_dates";
 
 export const MOVE_REASON_TEXT: Record<MoveReason, string> = {
     same_room: "Es la habitación actual",
@@ -25,7 +30,23 @@ export const MOVE_REASON_TEXT: Record<MoveReason, string> = {
     room_archived: "Habitación archivada",
     capacity: "Capacidad insuficiente",
     occupied: "Habitación ocupada en esas fechas",
+    no_changes: "No hay cambios: misma habitación y mismas fechas",
+    invalid_dates: "Fechas inválidas",
+    duration_changed: "El traslado conserva la duración de la estancia; para cambiarla use la edición de la reserva",
+    checked_in_dates: "Una reserva con check-in realizado solo puede cambiar de habitación, no de fechas",
 };
+
+// --- PANEL-54: fechas (cadenas YYYY-MM-DD, aritmética en UTC: sin desfases por zona horaria) ---
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const utcMs = (d: string) => { const [y, m, day] = d.split("-").map(Number); return Date.UTC(y, m - 1, day); };
+export function isIsoDay(d: unknown): d is string {
+    if (typeof d !== "string" || !ISO_DAY.test(d)) return false;
+    const [y, m, day] = d.split("-").map(Number);
+    const t = new Date(Date.UTC(y, m - 1, day));
+    return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === day;
+}
+export function addDaysISO(d: string, n: number): string { return new Date(utcMs(d) + n * 86400000).toISOString().slice(0, 10); }
+export function nightsBetweenISO(a: string, b: string): number { return Math.round((utcMs(b) - utcMs(a)) / 86400000); }
 
 /** Estados de reserva que SÍ se pueden trasladar (ocupan o van a ocupar una habitación). */
 export const MOVABLE_STATUSES = ["pending", "confirmed", "checked_in"] as const;
@@ -91,12 +112,15 @@ export function reservationMovability(r: MoveReservation): MoveVerdict {
 export function evaluateTarget(
     r: MoveReservation,
     room: MoveRoom | null | undefined,
-    occupied: boolean
+    occupied: boolean,
+    opts: { datesChanged?: boolean } = {}
 ): MoveVerdict {
     const mv = reservationMovability(r);
     if (!mv.ok) return mv;
     if (!room) return { ok: false, reason: "room_not_found" };
-    if (Number(room.id) === Number(r.room_id)) return { ok: false, reason: "same_room" };
+    // Misma habitación solo tiene sentido si cambian las fechas (PANEL-54).
+    if (Number(room.id) === Number(r.room_id) && !opts.datesChanged) return { ok: false, reason: "same_room" };
+    if (opts.datesChanged && norm(r.status) === "checked_in") return { ok: false, reason: "checked_in_dates" };
     const st = norm(room.status);
     if (room.is_archived === true || ARCHIVED.includes(st)) return { ok: false, reason: "room_archived" };
     if (OUT_OF_SERVICE.includes(st)) return { ok: false, reason: "room_out_of_service" };
@@ -113,4 +137,42 @@ export function buildMoveNote(from: string, to: string, actor: string, when: Dat
         hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).formatToParts(when)) p[x.type] = x.value;
     return `Traslado de habitación: ${from} → ${to} por ${actor} el ${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+}
+
+/** Línea de notas para un traslado que también cambia fechas: actor, y valores anteriores y nuevos. */
+export function buildRescheduleNote(
+    from: { room: string; check_in: string; check_out: string },
+    to: { room: string; check_in: string; check_out: string },
+    actor: string,
+    when: Date = new Date()
+): string {
+    const p: Record<string, string> = {};
+    for (const x of new Intl.DateTimeFormat("en-GB", {
+        timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(when)) p[x.type] = x.value;
+    const at = `por ${actor} el ${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+    const dates = `fechas ${from.check_in} → ${from.check_out} pasan a ${to.check_in} → ${to.check_out}`;
+    if (from.room === to.room) return `Cambio de fechas en ${from.room} ${at}: ${dates}`;
+    return `Traslado de habitación y fechas: ${from.room} → ${to.room} ${at}: ${dates}`;
+}
+
+/**
+ * PANEL-54 — constancia de un cambio de fechas hecho por la edición de la reserva (PUT): actor, valores anteriores y nuevos, noches.
+ * Si la duración cambió se avisa que el importe acordado NO se recalculó (no hay regla comercial autorizada para hacerlo).
+ */
+export function buildDatesEditNote(
+    from: { check_in: string; check_out: string },
+    to: { check_in: string; check_out: string },
+    actor: string,
+    when: Date = new Date()
+): string {
+    const p: Record<string, string> = {};
+    for (const x of new Intl.DateTimeFormat("en-GB", {
+        timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(when)) p[x.type] = x.value;
+    const n0 = nightsBetweenISO(from.check_in, from.check_out), n1 = nightsBetweenISO(to.check_in, to.check_out);
+    const base = `Cambio de fechas por ${actor} el ${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}: ${from.check_in} → ${from.check_out} pasan a ${to.check_in} → ${to.check_out} (${n0} → ${n1} noches)`;
+    return n0 === n1 ? base : `${base}; importe acordado sin recalcular: revisar`;
 }

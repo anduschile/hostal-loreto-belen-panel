@@ -13,6 +13,7 @@ import {
 } from "@/lib/validators/reservations";
 import { guardOverlap, fetchStoredReservation, overlapRejection, originRejection } from "@/lib/reservations/overlapGuard";
 import { appendNote, isReservedSource, resolveManualSource } from "@/lib/reservations/overlap";
+import { buildDatesEditNote, nightsBetweenISO } from "@/lib/reservations/move";
 import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
 
@@ -165,6 +166,17 @@ export async function PUT(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
+        // PANEL-54: un cambio de fechas queda en el historial (actor, valores anteriores y nuevos). El importe NO se recalcula.
+        let durationChanged = false;
+        if (prev && parsed.check_in && parsed.check_out) {
+            const pIn = String(prev.check_in).slice(0, 10), pOut = String(prev.check_out).slice(0, 10);
+            const nIn = String(parsed.check_in).slice(0, 10), nOut = String(parsed.check_out).slice(0, 10);
+            if (pIn !== nIn || pOut !== nOut) {
+                durationChanged = nightsBetweenISO(pIn, pOut) !== nightsBetweenISO(nIn, nOut);
+                parsed.notes = appendNote(parsed.notes, buildDatesEditNote({ check_in: pIn, check_out: pOut }, { check_in: nIn, check_out: nOut }, await actorRef(auth.user)));
+            }
+        }
+
         const updated = await updateReservation(parsed.id, parsed, { overlapActor: "actor" in guard ? guard.actor : null });
 
         // --- TRIGGER PAGOS EXTERNOS (Actualización) ---
@@ -178,7 +190,7 @@ export async function PUT(req: Request) {
             );
         }
 
-        return NextResponse.json({ ok: true, data: updated, ...(gate.verification ? { doc_verification: gate.verification } : {}) });
+        return NextResponse.json({ ok: true, data: updated, ...(durationChanged ? { warning: "duration_changed" } : {}), ...(gate.verification ? { doc_verification: gate.verification } : {}) });
     } catch (e: any) {
         // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
         const busy = overlapRejection(e) ?? originRejection(e);

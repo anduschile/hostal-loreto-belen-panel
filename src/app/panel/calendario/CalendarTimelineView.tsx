@@ -1,12 +1,13 @@
 "use client";
 
+import { useRef, useState } from "react";
 import { format, startOfDay, endOfDay, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import { CalendarData, CalendarReservation } from "@/lib/data/calendar";
 import CalendarExternalCell from "./CalendarExternalCell";
 import { EXTERNAL_ROOM_ID } from "@/lib/data/calendar";
 import ReservationBlock from "./ReservationBlock";
-import { reservationMovability, MOVE_REASON_TEXT, type MoveReason } from "@/lib/reservations/move";
+import { reservationMovability, addDaysISO, nightsBetweenISO } from "@/lib/reservations/move";
 
 type ViewMode = "day" | "week";
 
@@ -18,11 +19,14 @@ type Props = {
     end: Date;
     onReservationClick: (res: CalendarReservation) => void;
     onEmptyClick: (room: { id: number }, date: Date) => void;
-    /** LB-36: arrastre de reservas entre habitaciones. */
-    drag?: { reservationId: number; fromRoomId: number; options: Map<number, { ok: boolean; reason?: MoveReason }> | null } | null;
-    onDragStartMove?: (res: CalendarReservation) => void;
+    /**
+     * LB-36 / PANEL-54: arrastre de reservas. Vertical = habitación, horizontal = fechas, diagonal = ambas.
+     * grabDate = día de la estancia que se agarró (el desplazamiento es soltado − agarrado: no depende de desde dónde se empiece a arrastrar).
+     */
+    drag?: { reservationId: number; fromRoomId: number; grabDate: string } | null;
+    onDragStartMove?: (res: CalendarReservation, grabDate: string) => void;
     onDragEndMove?: () => void;
-    onDropOnRoom?: (res: CalendarReservation, roomId: number) => void;
+    onDropOnRoom?: (res: CalendarReservation, roomId: number, dropDate: string) => void;
     onMoveClick?: (res: CalendarReservation) => void;
 };
 
@@ -47,6 +51,19 @@ export default function CalendarTimelineView({
     const viewEnd = endOfDay(end);
     const totalDays = days.length;
     const unitWidth = 100 / totalDays;
+
+    // PANEL-54: día (yyyy-MM-dd) bajo el puntero, medido sobre la cuadrícula de la fila (no depende del elemento que reciba el evento).
+    const grabRef = useRef<string | null>(null);
+    const [hover, setHover] = useState<{ roomId: number; day: string } | null>(null);
+    const dayAt = (grid: Element | null, clientX: number): string | null => {
+        if (!grid || totalDays < 1) return null;
+        const r = grid.getBoundingClientRect();
+        if (r.width <= 0) return null;
+        const idx = Math.max(0, Math.min(totalDays - 1, Math.floor((clientX - r.left) / (r.width / totalDays))));
+        return format(days[idx], "yyyy-MM-dd");
+    };
+    const dragRes = drag ? reservations.find((r) => r.id === drag.reservationId) : undefined;
+    const dragNights = dragRes ? nightsBetweenISO(dragRes.check_in, dragRes.check_out) : 0;
 
     return (
         <div className="flex-1 w-full h-full overflow-hidden flex flex-col bg-white">
@@ -109,30 +126,38 @@ export default function CalendarTimelineView({
                             const isExternal = room.id === EXTERNAL_ROOM_ID;
 
                             // LB-36: estado de la fila como destino del arrastre
-                            const opt = drag && !isExternal ? drag.options?.get(room.id) : undefined;
+                            // PANEL-54: la disponibilidad depende de las fechas de destino (celda donde se suelta), así que no se pinta aquí:
+                            // se verifica en el diálogo de confirmación con habitación y fechas nuevas.
                             const isSource = !!drag && room.id === drag.fromRoomId;
-                            const dropState: "none" | "source" | "ok" | "blocked" | "pending" =
-                                !drag || isExternal ? "none" : isSource ? "source" : !drag.options ? "pending" : opt?.ok ? "ok" : "blocked";
-                            const dropClasses =
-                                dropState === "ok" ? "bg-emerald-50 ring-2 ring-inset ring-emerald-400"
-                                : dropState === "blocked" ? "bg-red-50/70 ring-1 ring-inset ring-red-300 opacity-70"
-                                : dropState === "source" ? "ring-2 ring-inset ring-slate-300"
-                                : "";
+                            const dropState: "none" | "source" | "target" = !drag || isExternal ? "none" : isSource ? "source" : "target";
+                            const dropClasses = dropState === "target" ? "ring-1 ring-inset ring-blue-200" : dropState === "source" ? "ring-2 ring-inset ring-slate-300" : "";
+                            const preview = drag && dragRes && hover && hover.roomId === room.id && !isExternal
+                                ? (() => {
+                                    const start = addDaysISO(dragRes.check_in, nightsBetweenISO(drag.grabDate, hover.day));
+                                    const i0 = days.findIndex((d) => format(d, "yyyy-MM-dd") === start);
+                                    const first = i0 >= 0 ? i0 : start < format(days[0], "yyyy-MM-dd") ? -(nightsBetweenISO(start, format(days[0], "yyyy-MM-dd"))) : totalDays;
+                                    const a = Math.max(0, first), b = Math.min(totalDays, first + dragNights);
+                                    return b > a ? { left: a * unitWidth, width: (b - a) * unitWidth, start } : null;
+                                })()
+                                : null;
 
                             return (
                                 <div
                                     key={room.id}
                                     data-room-id={room.id}
                                     data-drop-state={dropState}
-                                    title={dropState === "blocked" && opt?.reason ? MOVE_REASON_TEXT[opt.reason] : undefined}
-                                    onDragOver={drag && !isExternal && dropState !== "source" ? (e) => {
+                                    onDragOver={drag && !isExternal ? (e) => {
                                         e.preventDefault();
-                                        e.dataTransfer.dropEffect = dropState === "blocked" ? "none" : "move";
+                                        e.dataTransfer.dropEffect = "move";
+                                        const d = dayAt(e.currentTarget.querySelector("[data-grid]"), e.clientX);
+                                        if (d && (hover?.roomId !== room.id || hover.day !== d)) setHover({ roomId: room.id, day: d });
                                     } : undefined}
                                     onDrop={drag && !isExternal ? (e) => {
                                         e.preventDefault();
+                                        const d = dayAt(e.currentTarget.querySelector("[data-grid]"), e.clientX);
+                                        setHover(null);
                                         const res = reservations.find((r) => r.id === drag.reservationId);
-                                        if (res && dropState !== "source") onDropOnRoom?.(res, room.id);
+                                        if (res && d) onDropOnRoom?.(res, room.id, d);
                                     } : undefined}
                                     className={`flex border-b ${isExternal ? 'min-h-[140px]' : 'min-h-[70px]'} relative group hover:bg-gray-50 transition-colors ${dropClasses}`}
                                 >
@@ -164,7 +189,7 @@ export default function CalendarTimelineView({
                                     </div>
 
                                     {/* GRID DE RESERVAS */}
-                                    <div className="flex flex-1 relative">
+                                    <div className="flex flex-1 relative" data-grid>
                                         {/* Celdas de fondo */}
                                         {days.map((day) => {
                                             if (isExternal) {
@@ -203,6 +228,15 @@ export default function CalendarTimelineView({
                                             );
                                         })}
 
+                                        {preview && (
+                                            <div
+                                                data-testid="drop-preview"
+                                                data-start={preview.start}
+                                                className="pointer-events-none absolute top-1 bottom-1 z-20 rounded border-2 border-dashed border-blue-500 bg-blue-200/40"
+                                                style={{ left: `${preview.left}%`, width: `${preview.width}%` }}
+                                            />
+                                        )}
+
                                         {/* BLOQUES DE RESERVA (SOLO INTERNAL) */}
                                         {!isExternal && reservations
                                             .filter((r) => r.room_id === room.id)
@@ -232,6 +266,12 @@ export default function CalendarTimelineView({
                                                 return (
                                                     <div
                                                         key={res.id}
+                                                        onDragStartCapture={(e) => {
+                                                            // Día de la estancia que se agarró (según dónde se pulsa dentro de la parte visible de la barra).
+                                                            const rect = e.currentTarget.getBoundingClientRect();
+                                                            const i = rect.width > 0 ? Math.max(0, Math.min(duration - 1, Math.floor((e.clientX - rect.left) / (rect.width / duration)))) : 0;
+                                                            grabRef.current = addDaysISO(format(effectiveStart, "yyyy-MM-dd"), i);
+                                                        }}
                                                         style={{
                                                             position: "absolute",
                                                             left: `${left}%`,
@@ -249,8 +289,8 @@ export default function CalendarTimelineView({
                                                             viewMode={viewMode}
                                                             movable={!!onDragStartMove && reservationMovability({ ...res, room_id: res.room_id }).ok}
                                                             isDragging={drag?.reservationId === res.id}
-                                                            onDragStartMove={onDragStartMove}
-                                                            onDragEndMove={onDragEndMove}
+                                                            onDragStartMove={(r) => onDragStartMove?.(r, grabRef.current ?? r.check_in)}
+                                                            onDragEndMove={() => { setHover(null); onDragEndMove?.(); }}
                                                             onMoveClick={onMoveClick}
                                                         />
                                                     </div>

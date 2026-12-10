@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetchAll";
 import { checkoutIsStrict } from "@/lib/reservations/range";
+import { isIsoDay, nightsBetweenISO } from "@/lib/reservations/move";
 
 const TABLE_NAME = "hostal_reservations";
 
@@ -23,6 +24,7 @@ type ReservationDbPayload = {
   company_id?: number | null;
   check_in?: string;
   check_out?: string;
+  nights?: number;
   status?: string;
   total_price?: number | null;
   notes?: string | null;
@@ -89,6 +91,10 @@ function mapToDb(input: any): ReservationDbPayload {
     external_supplier_payment_status: input.external_supplier_payment_status ?? 'PENDING',
     external_notes: input.external_notes ?? null,
   };
+
+  // PANEL-54: las noches las calcula el SERVIDOR a partir de las fechas efectivas (el formulario solo las muestra).
+  const ci = String(input.check_in ?? "").slice(0, 10), co = String(input.check_out ?? "").slice(0, 10);
+  if (isIsoDay(ci) && isIsoDay(co) && nightsBetweenISO(ci, co) >= 1) payload.nights = nightsBetweenISO(ci, co);
 
   // Solo tocamos code si viene en el payload
   if (input.code !== undefined) {

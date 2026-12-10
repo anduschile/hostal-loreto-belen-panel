@@ -163,6 +163,15 @@ export default function ReservationFormModal({
         return diff > 0 ? diff : 0;
     }, [formCheckIn, formCheckOut]);
 
+    // PANEL-54: al editar, si cambia la duración se avisa que el importe acordado no se recalcula.
+    const originalNights = useMemo(() => {
+        const r: any = reservationToEdit;
+        if (!r?.check_in || !r?.check_out) return null;
+        const diff = differenceInDays(parseISO(String(r.check_out).slice(0, 10)), parseISO(String(r.check_in).slice(0, 10)));
+        return diff > 0 ? diff : null;
+    }, [reservationToEdit]);
+    const durationChanged = originalNights !== null && nights > 0 && nights !== originalNights;
+
     // Aviso de solapamiento: consulta con debounce cuando cambian habitación o fechas.
     // No bloquea el guardado; si la consulta falla, simplemente no se muestra nada.
     useEffect(() => {
@@ -719,6 +728,8 @@ export default function ReservationFormModal({
             // Assuming data.data is the reservation object with an ID.
             const savedId = reservationToEdit ? rAny.id : (data.data?.id || data.id); // Adjust based on your API response structure
 
+            // PANEL-54: cambió la duración de la estancia: el importe acordado NO se recalcula; se avisa para que se revise.
+            if (data?.warning === "duration_changed") toast.warning("La duración de la estancia cambió. El importe acordado no se recalculó automáticamente: revíselo.", { duration: 15000 });
             if (data?.doc_verification) toast.warning(data.doc_verification === "pendiente" ? "La documentación del check-out NO pudo comprobarse (fallo técnico). Quedó como «verificación pendiente» en el dashboard." : "La documentación del check-out NO pudo comprobarse ni dejarse registrada como pendiente. Avise a soporte y revise los documentos de esta reserva.", { duration: 15000 });
             return { ok: true, reservationId: Number(savedId), data: data };
 
@@ -1097,6 +1108,11 @@ export default function ReservationFormModal({
                                         <span className="text-sm font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full">
                                             {nights} Noches
                                         </span>
+                                        {durationChanged && (
+                                            <span className="ml-2 text-xs text-amber-700" data-testid="duration-changed-warning">
+                                                Cambió la duración ({originalNights} → {nights}). El importe acordado no se recalcula: revíselo.
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
 

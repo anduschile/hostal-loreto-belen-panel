@@ -41,6 +41,7 @@ const deps: MoveDeps = {
         const cand = rows(`select id, code, status, check_in::text, check_out::text, fulfillment_type, hold_expires_at, room_id from hostal_reservations where room_id = ${qq.room_id} and fulfillment_type = 'INTERNAL'`);
         return findOverlaps(cand, { room_id: qq.room_id, check_in: qq.check_in, check_out: qq.check_out, exclude_id: qq.exclude_id }).map((r: any) => ({ id: r.id, code: r.code, status: r.status, check_in: r.check_in, check_out: r.check_out, guest_name: null }));
     },
+    async atomicReschedule() { throw new Error("PANEL-54: se prueba en el script de Supabase gestionado"); },
     async atomicMove(a) {
         const r = run(`select public.hostal_move_reservation(${a.id}, ${a.toRoomId}, ${lit(a.expected.room_id)}, ${lit(a.expected.check_in)}, ${lit(a.expected.check_out)}, ${lit(a.note)});`);
         if (!r.ok) throw new Error(`hostal_move_reservation: ${r.err}`);
