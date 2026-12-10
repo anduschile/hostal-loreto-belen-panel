@@ -3,6 +3,7 @@
 import { CalendarReservation } from "@/lib/data/calendar";
 import { formatCurrencyCLP } from "@/lib/formatters";
 import { useState, useRef } from "react";
+import { createPortal } from "react-dom";
 import { reservationStatusLabel } from "@/lib/reservations/statusLabel";
 import { User, Building2, Clock, Banknote, FileText, ArrowRightLeft } from "lucide-react";
 
@@ -17,6 +18,8 @@ type Props = {
     onDragStartMove?: (res: CalendarReservation) => void;
     onDragEndMove?: () => void;
     onMoveClick?: (res: CalendarReservation) => void;
+    /** PANEL-57A: nombre de la habitación asignada, para el tooltip. */
+    roomLabel?: string;
 };
 
 // Modern SaaS Color Palette for Statuses
@@ -30,7 +33,7 @@ const STATUS_STYLES: Record<string, string> = {
     cancelled: "bg-gray-50 border-gray-400 text-gray-400 opacity-60 line-through border-l-2",
 };
 
-export default function ReservationBlock({ reservation, style, onClick, viewMode, movable, isDragging, onDragStartMove, onDragEndMove, onMoveClick }: Props) {
+export default function ReservationBlock({ reservation, style, onClick, viewMode, movable, isDragging, onDragStartMove, onDragEndMove, onMoveClick, roomLabel }: Props) {
     const [hover, setHover] = useState(false);
     const [tooltipPos, setTooltipPos] = useState({ top: 0, left: 0 });
     const blockRef = useRef<HTMLDivElement>(null);
@@ -41,14 +44,15 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
         setHover(true);
         if (blockRef.current) {
             const rect = blockRef.current.getBoundingClientRect();
-            // Basic logic: show below or to the right. 
-            // Fixed position relative to viewport.
+            // Posición fija respecto de la ventana (el tooltip se dibuja en un portal, fuera del bloque).
+            const TIP_H = 380;
             let top = rect.bottom + 5;
             let left = rect.left + 20;
 
-            // Boundary checks (simple)
             if (left + 320 > window.innerWidth) left = window.innerWidth - 340;
-            if (top + 400 > window.innerHeight) top = rect.top - 100; // Flip up if needed
+            if (left < 8) left = 8;
+            // Si no cabe debajo, se coloca arriba del bloque (sin salirse de la ventana).
+            if (top + TIP_H > window.innerHeight) top = Math.max(8, rect.top - TIP_H - 5);
 
             setTooltipPos({ top, left });
         }
@@ -78,6 +82,7 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
             style={style || { position: 'relative', width: '100%', height: '100%' }}
             onClick={(e) => {
                 e.stopPropagation();
+                setHover(false);
                 onClick(reservation);
             }}
             onMouseEnter={handleMouseEnter}
@@ -174,9 +179,11 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
             )}
 
             {/* --- TOOLTIP --- */}
-            {hover && (
+            {hover && !isDragging && typeof document !== "undefined" && createPortal(
                 <div
-                    className="fixed z-50 w-80 bg-white rounded-xl shadow-2xl border border-gray-100 p-0 text-left pointer-events-none animate-in fade-in zoom-in-95 duration-200"
+                    data-testid="reservation-tooltip"
+                    role="tooltip"
+                    className="fixed z-[1000] w-80 bg-white rounded-xl shadow-2xl border border-gray-100 p-0 text-left pointer-events-none animate-in fade-in zoom-in-95 duration-200"
                     style={{
                         top: tooltipPos.top + "px",
                         left: tooltipPos.left + "px"
@@ -186,7 +193,7 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                     <div className="p-4 space-y-3">
                         <div className="flex justify-between items-start">
                             <div>
-                                <h4 className="text-lg font-bold text-gray-800 leading-tight">{reservation.guest_name}</h4>
+                                <h4 className="text-lg font-bold text-gray-800 leading-tight" data-testid="tooltip-huesped">{reservation.guest_name}</h4>
                                 {reservation.code && <div className="text-[11px] font-mono text-gray-500" data-testid="tooltip-codigo">Código: {reservation.code}</div>}
                                 <div className="flex items-center gap-2 mt-1">
                                     <span className="px-2 py-0.5 rounded bg-gray-100 text-[10px] font-bold text-gray-600 uppercase tracking-wider border">{reservationStatusLabel(reservation.status)}</span>
@@ -203,6 +210,13 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                             <div className="flex items-center gap-2 text-sm text-gray-600 bg-gray-50 p-2 rounded border border-gray-100">
                                 <Building2 size={14} className="text-blue-500" />
                                 <span className="font-semibold">{reservation.company_name}</span>
+                            </div>
+                        )}
+
+                        {(roomLabel || reservation.external_lodging_name) && (
+                            <div className="text-sm text-gray-700" data-testid="tooltip-habitacion">
+                                <span className="text-[10px] uppercase font-bold text-gray-400 mr-1">Habitación</span>{" "}
+                                <span className="font-medium text-gray-900">{roomLabel || reservation.external_lodging_name}</span>
                             </div>
                         )}
 
@@ -264,7 +278,8 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                             return null;
                         })()}
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

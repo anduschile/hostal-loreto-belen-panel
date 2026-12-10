@@ -287,6 +287,7 @@ export default function CalendarTimelineView({
                                                             reservation={res}
                                                             onClick={() => onReservationClick(res)}
                                                             viewMode={viewMode}
+                                                            roomLabel={room.name}
                                                             movable={!!onDragStartMove && reservationMovability({ ...res, room_id: res.room_id }).ok}
                                                             isDragging={drag?.reservationId === res.id}
                                                             onDragStartMove={(r) => onDragStartMove?.(r, grabRef.current ?? r.check_in)}
