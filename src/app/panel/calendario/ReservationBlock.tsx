@@ -2,10 +2,14 @@
 
 import { CalendarReservation } from "@/lib/data/calendar";
 import { formatCurrencyCLP } from "@/lib/formatters";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { reservationStatusLabel } from "@/lib/reservations/statusLabel";
-import { User, Building2, Clock, Banknote, FileText, ArrowRightLeft } from "lucide-react";
+import { User, Building2, Clock, ArrowRightLeft } from "lucide-react";
+import { reservationTooltipFacts } from "@/lib/reservations/tooltipFacts";
+
+/** PANEL-57B: el tooltip aparece tras este tiempo de hover estable; cualquier pulsación o arrastre lo cancela. */
+export const TOOLTIP_DELAY_MS = 500;
 
 type Props = {
     reservation: CalendarReservation;
@@ -35,27 +39,50 @@ const STATUS_STYLES: Record<string, string> = {
 
 export default function ReservationBlock({ reservation, style, onClick, viewMode, movable, isDragging, onDragStartMove, onDragEndMove, onMoveClick, roomLabel }: Props) {
     const [hover, setHover] = useState(false);
+    const [tipVisible, setTipVisible] = useState(false);
     const [tooltipPos, setTooltipPos] = useState({ top: 0, left: 0 });
     const blockRef = useRef<HTMLDivElement>(null);
+    const tipRef = useRef<HTMLDivElement>(null);
+    const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    /** Cancela la aparición pendiente y oculta el tooltip (el arrastre y la pulsación siempre tienen prioridad). */
+    const cancelTip = useCallback(() => {
+        if (tipTimer.current) { clearTimeout(tipTimer.current); tipTimer.current = null; }
+        setTipVisible(false);
+    }, []);
+    useEffect(() => () => { if (tipTimer.current) clearTimeout(tipTimer.current); }, []);
+    useEffect(() => { if (isDragging) cancelTip(); }, [isDragging, cancelTip]);
+
+    // Sin selección accidental de texto al pulsar o arrastrar sobre una reserva. Se hace con `selectstart` y NO con
+    // `user-select: none`: esa propiedad en el bloque arrastrable impide que Chrome entregue el `drop` (PANEL-57B).
+    useEffect(() => {
+        const el = blockRef.current;
+        if (!el) return;
+        const evitar = (e: Event) => e.preventDefault();
+        el.addEventListener("selectstart", evitar);
+        return () => el.removeEventListener("selectstart", evitar);
+    }, []);
+
+    // Posición: debajo del bloque (sin cubrirlo ni a su control de traslado); si no cabe, encima. Siempre dentro de la ventana.
+    useLayoutEffect(() => {
+        if (!tipVisible || !blockRef.current || !tipRef.current) return;
+        const r = blockRef.current.getBoundingClientRect();
+        const t = tipRef.current.getBoundingClientRect();
+        const GAP = 6, M = 8;
+        let top = r.bottom + GAP;
+        if (top + t.height > window.innerHeight - M) top = Math.max(M, r.top - t.height - GAP);
+        let left = Math.min(Math.max(M, r.left + 12), Math.max(M, window.innerWidth - t.width - M));
+        setTooltipPos((p) => (p.top === top && p.left === left ? p : { top, left }));
+    }, [tipVisible]);
     const baseClasses = STATUS_STYLES[reservation.status] || "bg-gray-100 text-gray-700 border-l-4 border-gray-400";
     const overlapsWith = reservation.overlaps_with ?? [];
 
     const handleMouseEnter = (e: React.MouseEvent) => {
         setHover(true);
-        if (blockRef.current) {
-            const rect = blockRef.current.getBoundingClientRect();
-            // Posición fija respecto de la ventana (el tooltip se dibuja en un portal, fuera del bloque).
-            const TIP_H = 380;
-            let top = rect.bottom + 5;
-            let left = rect.left + 20;
-
-            if (left + 320 > window.innerWidth) left = window.innerWidth - 340;
-            if (left < 8) left = 8;
-            // Si no cabe debajo, se coloca arriba del bloque (sin salirse de la ventana).
-            if (top + TIP_H > window.innerHeight) top = Math.max(8, rect.top - TIP_H - 5);
-
-            setTooltipPos({ top, left });
-        }
+        // Solo con el botón suelto y sin arrastre en curso; el tooltip aparece tras un hover estable.
+        if (e.buttons !== 0 || isDragging) return;
+        if (tipTimer.current) clearTimeout(tipTimer.current);
+        tipTimer.current = setTimeout(() => { tipTimer.current = null; setTipVisible(true); }, TOOLTIP_DELAY_MS);
     };
 
     // Detect "Day View" via mode or width
@@ -64,8 +91,6 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
     const checkInDate = reservation.check_in;
     const checkOutDate = reservation.check_out;
 
-    const paymentMatch = reservation.notes?.match(/\[Pago: (.*?)\]/);
-    const paymentMethod = paymentMatch ? paymentMatch[1] : "N/A";
 
     return (
         <div
@@ -74,19 +99,22 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
             onDragStart={movable ? (e) => {
                 e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData("text/plain", String(reservation.id));
+                cancelTip();
                 setHover(false);
                 onDragStartMove?.(reservation);
             } : undefined}
             onDragEnd={movable ? () => onDragEndMove?.() : undefined}
+            onMouseDown={cancelTip}
             className={`group ${movable ? "cursor-grab active:cursor-grabbing" : ""} ${isDragging ? "opacity-50" : ""} ${style?.position === 'relative' ? 'relative w-full mb-1 min-h-[24px]' : 'absolute top-1 bottom-1'} rounded-r-md shadow-sm text-xs font-medium cursor-pointer transition-all duration-200 px-2 flex flex-col justify-center gap-0.5 z-10 overflow-hidden ${baseClasses} ${hover ? "z-30 shadow-lg -translate-y-0.5" : ""} ${overlapsWith.length > 0 ? "ring-2 ring-inset ring-red-500" : ""}`}
             style={style || { position: 'relative', width: '100%', height: '100%' }}
             onClick={(e) => {
                 e.stopPropagation();
+                cancelTip();
                 setHover(false);
                 onClick(reservation);
             }}
             onMouseEnter={handleMouseEnter}
-            onMouseLeave={() => setHover(false)}
+            onMouseLeave={() => { setHover(false); cancelTip(); }}
         >
             {/* --- SOLAPADA: etiqueta pequeña (no cambia el orden ni apila las barras) --- */}
             {overlapsWith.length > 0 && (
@@ -107,7 +135,7 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                     data-testid="move-reservation-btn"
                     className="absolute bottom-0.5 left-0.5 z-20 flex h-6 w-6 items-center justify-center rounded bg-white/80 text-slate-700 shadow-sm border border-black/10 opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-white"
                     draggable={false}
-                    onClick={(e) => { e.stopPropagation(); setHover(false); onMoveClick(reservation); }}
+                    onClick={(e) => { e.stopPropagation(); cancelTip(); setHover(false); onMoveClick(reservation); }}
                 >
                     <ArrowRightLeft size={12} />
                 </button>
@@ -178,107 +206,36 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                 </div>
             )}
 
-            {/* --- TOOLTIP --- */}
-            {hover && !isDragging && typeof document !== "undefined" && createPortal(
-                <div
-                    data-testid="reservation-tooltip"
-                    role="tooltip"
-                    className="fixed z-[1000] w-80 bg-white rounded-xl shadow-2xl border border-gray-100 p-0 text-left pointer-events-none animate-in fade-in zoom-in-95 duration-200"
-                    style={{
-                        top: tooltipPos.top + "px",
-                        left: tooltipPos.left + "px"
-                    }}
-                >
-                    <div className={`h-2 w-full rounded-t-xl ${baseClasses.split(" ")[0]} ${baseClasses.split(" ")[2]}`}></div>
-                    <div className="p-4 space-y-3">
-                        <div className="flex justify-between items-start">
-                            <div>
-                                <h4 className="text-lg font-bold text-gray-800 leading-tight" data-testid="tooltip-huesped">{reservation.guest_name}</h4>
-                                {reservation.code && <div className="text-[11px] font-mono text-gray-500" data-testid="tooltip-codigo">Código: {reservation.code}</div>}
-                                <div className="flex items-center gap-2 mt-1">
-                                    <span className="px-2 py-0.5 rounded bg-gray-100 text-[10px] font-bold text-gray-600 uppercase tracking-wider border">{reservationStatusLabel(reservation.status)}</span>
-                                    {reservation.source && <span className="text-[10px] text-gray-400 uppercase">Via {reservation.source}</span>}
+            {/* --- TOOLTIP (compacto; portal fuera del bloque; no intercepta el puntero) --- */}
+            {tipVisible && !isDragging && typeof document !== "undefined" && createPortal(
+                (() => {
+                    const f = reservationTooltipFacts(reservation, roomLabel);
+                    return (
+                        <div
+                            ref={tipRef}
+                            data-testid="reservation-tooltip"
+                            role="tooltip"
+                            aria-hidden="true"
+                            className="fixed z-[1000] w-[280px] max-w-[300px] select-none rounded-lg border border-gray-200 bg-white p-3 text-left shadow-xl pointer-events-none"
+                            style={{ top: tooltipPos.top + "px", left: tooltipPos.left + "px" }}
+                        >
+                            <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                    <div className="truncate text-sm font-bold leading-tight text-gray-900" data-testid="tooltip-huesped">{f.guest}</div>
+                                    {f.code && <div className="font-mono text-[11px] text-gray-500" data-testid="tooltip-codigo">Código: {f.code}</div>}
                                 </div>
+                                <span className="shrink-0 rounded border bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-600" data-testid="tooltip-estado">{f.status}</span>
                             </div>
-                            <div className="text-right">
-                                <span className="block font-bold text-blue-600 text-lg">{formatCurrencyCLP(reservation.total_price)}</span>
-                                <span className="text-[10px] text-gray-400 uppercase">{reservation.invoice_status === 'invoiced' ? 'Facturado' : 'Pendiente'}</span>
-                            </div>
+                            <dl className="mt-2 space-y-0.5 text-xs text-gray-700">
+                                {f.company && <div className="flex gap-1" data-testid="tooltip-empresa"><dt className="text-gray-400">Empresa</dt><dd className="truncate font-medium text-gray-900">{f.company}</dd></div>}
+                                {f.room && <div className="flex gap-1" data-testid="tooltip-habitacion"><dt className="text-gray-400">Habitación</dt><dd className="truncate font-medium text-gray-900">{f.room}</dd></div>}
+                                <div className="flex gap-1"><dt className="text-gray-400">Entrada</dt><dd className="font-medium text-gray-900">{f.checkIn}</dd><dt className="ml-1 text-gray-400">Salida</dt><dd className="font-medium text-gray-900">{f.checkOut}</dd></div>
+                                <div className="flex gap-1"><dt className="text-gray-400">Huéspedes</dt><dd className="font-medium text-gray-900">{f.guests}</dd></div>
+                            </dl>
+                            <div className="mt-2 border-t pt-1.5 text-right text-sm font-bold text-blue-600" data-testid="tooltip-importe">{f.amount}</div>
                         </div>
-
-                        {reservation.company_name && (
-                            <div className="flex items-center gap-2 text-sm text-gray-600 bg-gray-50 p-2 rounded border border-gray-100">
-                                <Building2 size={14} className="text-blue-500" />
-                                <span className="font-semibold">{reservation.company_name}</span>
-                            </div>
-                        )}
-
-                        {(roomLabel || reservation.external_lodging_name) && (
-                            <div className="text-sm text-gray-700" data-testid="tooltip-habitacion">
-                                <span className="text-[10px] uppercase font-bold text-gray-400 mr-1">Habitación</span>{" "}
-                                <span className="font-medium text-gray-900">{roomLabel || reservation.external_lodging_name}</span>
-                            </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-3 text-sm text-gray-600 border-t pt-2">
-                            <div>
-                                <p className="text-[10px] uppercase font-bold text-gray-400 mb-0.5">Entrada</p>
-                                <p className="font-medium text-gray-900 flex items-center gap-1"><Clock size={12} /> {checkInDate}</p>
-                            </div>
-                            <div>
-                                <p className="text-[10px] uppercase font-bold text-gray-400 mb-0.5">Salida</p>
-                                <p className="font-medium text-gray-900 flex items-center gap-1"><Clock size={12} /> {checkOutDate}</p>
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3 text-sm text-gray-600">
-                            <div>
-                                <p className="text-[10px] uppercase font-bold text-gray-400 mb-0.5">Huéspedes</p>
-                                <p className="font-medium text-gray-900 flex items-center gap-1">
-                                    <User size={12} /> {reservation.adults} Ad. / {reservation.children} Ni.
-                                </p>
-                            </div>
-                            <div>
-                                <p className="text-[10px] uppercase font-bold text-gray-400 mb-0.5">Pago</p>
-                                <p className="font-medium text-gray-900 flex items-center gap-1">
-                                    <Banknote size={12} /> {paymentMethod}
-                                </p>
-                            </div>
-                        </div>
-
-                        {reservation.notes && (
-                            <div className="text-xs text-gray-500 italic border-t pt-2 mt-1 bg-yellow-50/50 p-2 rounded">
-                                <div className="flex gap-1 mb-1 font-bold text-yellow-700 uppercase text-[9px]">
-                                    <FileText size={10} /> Notas
-                                </div>
-                                <p className="line-clamp-3 leading-relaxed">{reservation.notes}</p>
-                            </div>
-                        )}
-
-                        {/* --- NEW: COMPANIONS --- */}
-                        {(() => {
-                            const companions = Array.isArray(reservation.companions_json) ? reservation.companions_json : [];
-                            if (companions.length > 0) {
-                                return (
-                                    <div className="grid grid-cols-2 gap-3 text-sm text-gray-600 border-t pt-2">
-                                        <div className="col-span-2">
-                                            <p className="text-[10px] uppercase font-bold text-gray-400 mb-0.5">Acompañantes</p>
-                                            <div className="flex flex-wrap gap-1">
-                                                {companions.map((c: any, i: number) => (
-                                                    <span key={i} className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-100 flex items-center gap-1">
-                                                        <User size={8} />
-                                                        {c.name}
-                                                    </span>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            }
-                            return null;
-                        })()}
-                    </div>
-                </div>,
+                    );
+                })(),
                 document.body
             )}
         </div>
