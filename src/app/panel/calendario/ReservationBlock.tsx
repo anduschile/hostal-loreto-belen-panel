@@ -3,6 +3,7 @@
 import { CalendarReservation } from "@/lib/data/calendar";
 import { formatCurrencyCLP } from "@/lib/formatters";
 import { useState, useRef } from "react";
+import { reservationStatusLabel } from "@/lib/reservations/statusLabel";
 import { User, Building2, Clock, Banknote, FileText, ArrowRightLeft } from "lucide-react";
 
 type Props = {
@@ -133,7 +134,7 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                             <span className="block text-[9px] uppercase opacity-70">{reservation.invoice_status === 'invoiced' ? 'Facturado' : 'Pendiente'}</span>
                         </div>
                         <span className="px-2 py-1 rounded-full bg-white/50 text-[10px] font-bold uppercase border border-black/5">
-                            {reservation.status}
+                            {reservationStatusLabel(reservation.status)}
                         </span>
                     </div>
                 </div>
@@ -186,8 +187,9 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                         <div className="flex justify-between items-start">
                             <div>
                                 <h4 className="text-lg font-bold text-gray-800 leading-tight">{reservation.guest_name}</h4>
+                                {reservation.code && <div className="text-[11px] font-mono text-gray-500" data-testid="tooltip-codigo">Código: {reservation.code}</div>}
                                 <div className="flex items-center gap-2 mt-1">
-                                    <span className="px-2 py-0.5 rounded bg-gray-100 text-[10px] font-bold text-gray-600 uppercase tracking-wider border">{reservation.status}</span>
+                                    <span className="px-2 py-0.5 rounded bg-gray-100 text-[10px] font-bold text-gray-600 uppercase tracking-wider border">{reservationStatusLabel(reservation.status)}</span>
                                     {reservation.source && <span className="text-[10px] text-gray-400 uppercase">Via {reservation.source}</span>}
                                 </div>
                             </div>

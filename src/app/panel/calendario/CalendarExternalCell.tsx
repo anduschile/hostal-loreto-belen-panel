@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { reservationStatusLabel } from "@/lib/reservations/statusLabel";
 import { CalendarReservation } from "@/lib/data/calendar";
 import ReservationBlock from "./ReservationBlock";
 import { MoreHorizontal, X } from "lucide-react";
@@ -94,7 +95,7 @@ export default function CalendarExternalCell({ date, reservations, onReservation
                                             {res.guest_name}
                                         </span>
                                         <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${res.status === 'confirmed' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>
-                                            {res.status}
+                                            {reservationStatusLabel(res.status)}
                                         </span>
                                     </div>
 

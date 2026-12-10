@@ -947,6 +947,11 @@ export default function ReservationFormModal({
                             {reservationToEdit ? <EditIcon /> : <PlusIcon />}
                             {reservationToEdit ? "Editar Reserva" : "Nueva Reserva"}
                         </h3>
+                        {reservationToEdit && (reservationToEdit as { code?: string | null }).code && (
+                            <p className="text-sm font-mono text-gray-600" data-testid="reserva-detalle-codigo">
+                                Código: {(reservationToEdit as { code?: string | null }).code}
+                            </p>
+                        )}
                         <p className="text-sm text-gray-500">
                             Complete los datos solicitados
                         </p>

@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetchAll";
 import { checkoutIsStrict } from "@/lib/reservations/range";
 import { isIsoDay, nightsBetweenISO } from "@/lib/reservations/move";
+import { escapeLike, type CodeSearchTarget } from "@/lib/reservations/codeSearch";
 
 const TABLE_NAME = "hostal_reservations";
 
@@ -239,6 +240,25 @@ export async function getReservationByCode(code: string) {
       .maybeSingle();
     if (error || !data) return null;
     return data as { code: string; check_in: string; check_out: string; status: string | null; source: string | null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * PANEL-57: búsqueda por código desde la Lista de Reservas. Coincidencia exacta sin distinguir mayúsculas;
+ * si no hay, una coincidencia parcial solo cuenta cuando es única. Nunca lanza: ante un fallo devuelve null.
+ */
+export async function searchReservationByCode(query: string) {
+  try {
+    const q = escapeLike(query);
+    const cols = "code, check_in, check_out, status, source";
+    const supabase = createClient();
+    const exact = await supabase.from(TABLE_NAME).select(cols).ilike("code", q).limit(2);
+    if (!exact.error && exact.data && exact.data.length === 1) return exact.data[0] as unknown as CodeSearchTarget;
+    const part = await supabase.from(TABLE_NAME).select(cols).ilike("code", "%" + q + "%").limit(2);
+    if (!part.error && part.data && part.data.length === 1) return part.data[0] as unknown as CodeSearchTarget;
+    return null;
   } catch {
     return null;
   }

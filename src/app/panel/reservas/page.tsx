@@ -1,9 +1,10 @@
 import { requirePagePermission } from "@/lib/auth/page";
-import { getReservations, getReservationByCode } from "@/lib/data/reservations";
+import { getReservations, getReservationByCode, searchReservationByCode } from "@/lib/data/reservations";
 import { getRooms } from "@/lib/data/rooms";
 import { getGuests } from "@/lib/data/guests";
 import { isIsoDay } from "@/lib/reservations/range";
 import { parseCodigoParam, rangeForDeepLink } from "@/lib/reservations/deeplink";
+import { parseBuscarParam, rangeForCodeSearch } from "@/lib/reservations/codeSearch";
 import ReservasList from "./ReservasList";
 import { docControlEnabled } from "@/lib/docs/config";
 
@@ -13,7 +14,7 @@ function getTodayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-type SearchParams = Promise<{ from?: string | string[]; to?: string | string[]; codigo?: string | string[] }>;
+type SearchParams = Promise<{ from?: string | string[]; to?: string | string[]; codigo?: string | string[]; buscar?: string | string[] }>;
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
@@ -37,6 +38,21 @@ export default async function ReservasPage({ searchParams }: { searchParams: Sea
   const deep = rangeForDeepLink(target, first(sp.from), first(sp.to), { from, to });
   from = deep.from;
   to = deep.to;
+  let highlightCode = deep.highlightCode;
+
+  // PANEL-57: búsqueda por código (cualquier estado). Tiene prioridad sobre el enlace directo.
+  const buscar = parseBuscarParam(sp.buscar);
+  let searchNotFound = false;
+  if (buscar) {
+    const found = await searchReservationByCode(buscar);
+    searchNotFound = !found;
+    if (found) {
+      const r = rangeForCodeSearch(found, first(sp.from), first(sp.to), { from, to });
+      from = r.from;
+      to = r.to;
+      highlightCode = r.highlightCode;
+    }
+  }
 
   const allReservations = await getReservations({ range: { from, to } }).catch((err) => {
     console.error("[ReservasPage] Error al cargar reservas:", err);
@@ -57,7 +73,9 @@ export default async function ReservasPage({ searchParams }: { searchParams: Sea
         to={to}
         rooms={rooms ?? []}
         guests={guests ?? []}
-        highlightCode={deep.highlightCode}
+        highlightCode={highlightCode}
+        searchedCode={buscar}
+        searchNotFound={searchNotFound}
         docControl={docControlEnabled()}
       />
     </div>
