@@ -177,9 +177,17 @@ const EXPECT: Record<string, string> = {
     "GET companies/[id]/terms/incorporate": "companies:terms",
     "POST companies/[id]/terms/incorporate": "companies:terms",
     "GET docs/control": "docs:read",
+    "GET ical/calendars": "ical:read",
+    "POST ical/calendars": "ical:admin",
+    "PATCH ical/calendars/[id]": "ical:admin",
+    "POST ical/calendars/[id]/sync": "ical:sync",
+    "POST ical/sync": "ical:sync",
+    "GET ical/conflicts": "ical:read",
     "POST reservations/[id]/send-confirmation": "reservations:send",
     "POST reservations/[id]/send-voucher": "reservations:send",
     "PATCH reservations/[id]/status": "reservations:write",
+    "GET reservations/[id]/move": "reservations:write",
+    "POST reservations/[id]/move": "reservations:write",
     "GET reservations/[id]/voucher": "reservations:read",
     "POST rooms": "rooms:write",
     "PUT rooms": "rooms:write",
@@ -206,9 +214,11 @@ test("inventario: todo handler privado exige el permiso esperado y lo comprueba 
     assert.equal(found.length, Object.keys(EXPECT).length);
 });
 
-test("rutas públicas y /api/me: sin requirePermission; solo las 3 públicas legítimas están exentas", () => {
+test("rutas públicas y /api/me: sin requirePermission; solo las públicas legítimas (3 + 2 iCal por token) están exentas", () => {
     const pub = routeFiles.map(routeName).filter(isPublic).sort();
-    assert.deepEqual(pub, ["public/availability", "public/health", "public/reservation-requests"]);
+    // LB-35: las dos rutas iCal públicas se autentican con un token secreto (exportación) o una credencial de cron (sincronización
+    // programada), no con sesión de panel: están cubiertas por tests/ical-routes.test.ts.
+    assert.deepEqual(pub, ["public/availability", "public/health", "public/ical-cron", "public/ical/[token]", "public/reservation-requests"]);
     for (const f of routeFiles.filter((f) => isPublic(routeName(f)))) {
         assert.doesNotMatch(read(f), /requirePermission|requireUser|requireRole|lib\/auth\//, f);
     }
@@ -297,7 +307,7 @@ test("housekeeping: SOLO /api/housekeeping (GET y POST); todo lo demás es 403",
 });
 
 test("recepción conserva todo lo operativo; solo pierde lo administrativo que ya tenía vedado", async () => {
-    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust"]); // las dos últimas son NUEVAS (LB-EMP): recepción no pierde nada que ya tuviera
+    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin"]); // las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera
     for (const [key, perm] of Object.entries(EXPECT)) {
         const { can } = await import("../src/lib/auth/permissions");
         assert.equal(can("recepcion", perm), !admin.has(perm), key);

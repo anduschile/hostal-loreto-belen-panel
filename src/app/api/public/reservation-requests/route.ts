@@ -5,6 +5,7 @@ import { computeClientRef, getClientIp, getSalt, MissingSaltError } from "@/lib/
 import { sendRequestEmails } from "@/lib/public-api/emails";
 import { GENERIC_ERROR, mapDbError } from "@/lib/public-api/errors";
 import { getTurnstileSecret, verifyTurnstile } from "@/lib/public-api/turnstile";
+import { checkFreshness, isUncertain } from "@/lib/ical/guard";
 import { HOLD_HOURS, issueFields, ReservationRequestSchema } from "@/lib/public-api/schema";
 
 export const runtime = "nodejs";
@@ -106,6 +107,11 @@ export async function POST(req: Request) {
     }
 
     try {
+        // LB-35: con calendarios Booking/Airbnb desactualizados no se acepta la solicitud (falla cerrado); el hostal se contacta aparte.
+        if (isUncertain(await checkFreshness(createClient()), d.room_type)) {
+            console.error("[public-api] reservation-requests: disponibilidad no verificable (calendarios iCal desactualizados).");
+            return jsonWithCors({ error: "disponibilidad_no_verificable" }, 503, origin);
+        }
         const { data, error } = await createClient().rpc("hostal_public_create_request", {
             p_check_in: d.check_in,
             p_check_out: d.check_out,

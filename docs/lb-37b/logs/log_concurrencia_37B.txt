@@ -1,0 +1,96 @@
+PostgreSQL: 17.12  ·  modo: CORREGIDO (LB-37A + LB-37B)
+✔ base aislada (réplica de producción relevante)
+✔ default grants de Supabase replicados
+✔ migración LB-35 (iCal) aplicada
+✔ migración LB-36 (traslado atómico) aplicada
+✔ migración LB-37A aplicada (base de partida)
+✔ migración LB-37B aplicada (solo en la base aislada)
+✔ la migración LB-37B es idempotente: segunda ejecución
+  ok  - datos históricos con solapamiento intactos tras instalar LB-37B
+  ok  - alcance: sigue habiendo un único trigger sobre hostal_reservations
+  ok  - alcance: una sola versión de la función de escritura autorizada (la de 2 argumentos se eliminó)
+
+── 1. Origen de la reserva (source='ical:…' manipulado) ──
+  ok  - (1a) alta manual con source='ical:booking' sobre una habitación ocupada: rechazada con origen_reservado; no eludió el solapamiento (ocupantes=1)
+  ok  - (1b) variantes de mayúsculas/espacios/prefijo (ICAL:, ' ical:', channel:, icalfoo) también rechazadas
+  ok  - (1c) ni siquiera un 'bloqueo' ical: sobre fechas LIBRES se puede crear a mano (quedaría fuera de la exportación y de hostal_ical_conflicts)
+  ok  - (1d) edición manual que cambia source a 'ical:booking': rechazada; el origen sigue 'manual' (=manual)
+  ok  - (1e) la importación iCal legítima sigue creando bloqueos (2 insertados)
+  ok  - (1e) la fila importada tiene source='ical:booking' y estado 'blocked' (lo establece la importación, no el cliente)
+  ok  - (1e) la reimportación con cambio de fechas sigue actualizando el bloqueo
+  ok  - (1e) un evento que desaparece del feed sigue cancelando su bloqueo
+  ok  - (1e) un evento que reaparece reactiva el bloqueo
+  ok  - (1f) importación que se cruza con una reserva propia: NO se rechaza (el canal ya ocupó) y el cruce queda registrado (conflictos=1)
+  ok  - (1f) hostal_ical_conflicts() lista el cruce con la reserva propia
+  ok  - (1g) una reserva importada NO puede pasar a 'manual', null ni 'web' desde una escritura manual (origen actual=ical:airbnb)
+  ok  - (1g) y el traslado la sigue rechazando (imported_channel)
+  ok  - (1h) edición manual de un bloqueo importado hacia fechas ocupadas: se valida y se rechaza (antes: omitida por ser source 'ical:')
+  ok  - (1h) edición del bloqueo hacia fechas libres: permitida
+  ok  - (1h) cancelar un bloqueo importado a mano sigue permitido y conserva su origen
+  ok  - (1i) altas manuales legítimas (source manual, null, web; consecutivas) siguen funcionando
+  ok  - (1i) y un cruce real sigue rechazándose
+  ok  - (1j) la escritura con excepción autorizada tampoco puede fijar un origen de canal
+
+── 2. Confirmación de solicitudes web con hold vencido ──
+  ok  - (2a) hold VIGENTE y disponibilidad válida: la confirmación prospera
+  ok  - (2b) hold VENCIDO con la habitación todavía libre: la confirmación prospera
+  ok  - (2c) mientras el hold está vencido la habitación se puede vender (política existente: un hold vencido no ocupa)
+  ok  - (2c) confirmar el hold vencido con la habitación ocupada después: rechazada con habitacion_ocupada; la solicitud sigue 'pending' (=pending); solapamientos=0
+  ok  - (2c) el error trae el detalle de la reserva que ocupa la habitación
+  ok  - (2d) la confirmación en curso se completa
+  ok  - (2d) alta manual simultánea a la confirmación: espera (1227 ms) y se rechaza; solapamientos=0
+  ok  - (2d') el alta manual en curso se completa
+  ok  - (2d') confirmación simultánea a un alta manual: espera (1239 ms) y se rechaza; sigue 'pending'; solapamientos=0
+  ok  - (2e) la confirmación en curso se completa
+  ok  - (2e) traslado simultáneo a la confirmación: espera (1262 ms) y recibe habitacion_ocupada; solapamientos=0
+  ok  - (2e') el traslado en curso se completa
+  ok  - (2e') confirmación simultánea a un traslado: espera (1254 ms) y se rechaza; sigue 'pending'; solapamientos=0
+  ok  - (2f) 3 solicitudes incompatibles con hold vencido confirmadas a la vez: exactamente 1 prospera (prosperaron=1); solapamientos=0
+  ok  - (2f) sin interbloqueos
+  ok  - (2g) un hold vencido ajeno NO bloquea la confirmación (política de expiración intacta)
+  ok  - (2h) rechazar o editar un hold vencido cuya habitación se vendió sigue permitido (no se revalida lo que no ocupa)
+  ok  - (2i) los solapamientos históricos siguen siendo editables (sin cambio de habitación ni fechas)
+
+── 3. Autorización de excepciones ──
+  ok  - (3a) texto de autorización falsificado en las notas: no elude el control (la autorización no viaja en el texto)
+  ok  - (3b) claves extra en el payload (allow_overlap, hostal.allow_overlap) hacia la función autorizada: rechazadas
+  ok  - (3c) el payload no puede incluir 'id'
+  ok  - (3d) el rol anon NO puede ejecutar la escritura con excepción (permission denied)
+  ok  - (3e) el rol anon NO puede leer la auditoría de excepciones
+  ok  - (3e) el rol anon NO puede escribir en la auditoría
+  ok  - (3d) el rol authenticated NO puede ejecutar la escritura con excepción (permission denied)
+  ok  - (3e) el rol authenticated NO puede leer la auditoría de excepciones
+  ok  - (3e) el rol authenticated NO puede escribir en la auditoría
+  ok  - (3f) service_role (el servidor) sí puede leer la auditoría
+  ok  - (3g) no queda la versión de 2 argumentos (sin actor) de la función
+  ok  - (3h) sin actor la excepción no se escribe
+  ok  - (3i) la excepción autorizada por la función escribe el cruce (única vía)
+  ok  - (3j) la excepción deja registro de auditoría (actor, operación, cruces, código): superadmin@example.invalid|INSERT|1|A1ok45
+  ok  - (3k) la edición con excepción también se audita: otro.admin@example.invalid|UPDATE
+  ok  - (3l) una escritura autorizada SIN cruce no genera registro de excepción
+  ok  - (3m) tras la escritura autorizada la marca se limpia: un insert solapado posterior en la MISMA transacción se rechaza (y la transacción entera se deshace)
+  ok  - (3n) en una conexión nueva la marca no existe
+  ok  - (3o) cancelar una reserva solapada no requiere excepción
+
+── 4. Interbloqueos residuales (edición manual ↔ importación iCal) ──
+  ok  - (4a) edición manual (fila→candado) vs importación (antes candado→fila) sobre la MISMA reserva: sin interbloqueo, ambas terminan [edición=0, importación=0]
+  ok  - (4b) edición manual de un bloqueo importado (origen de canal) vs importación del mismo bloqueo: sin interbloqueo [edición=0, importación=0]
+  ok  - (4c) traslado en curso vs importación al mismo destino: sin interbloqueo; el canal no se rechaza y el cruce queda registrado (conflictos=1)
+  ok  - (4c') importación en curso vs traslado al mismo destino: el traslado ve el bloqueo, se rechaza y la reserva no se mueve
+  ok  - (4d) tormenta de 13 operaciones × 3 rondas (confirmaciones con hold vencido, traslados, altas, ediciones, importaciones de 2 canales, solicitud web): interbloqueos observados = 0
+  ok  - (4d) invariante: en la habitación disputada nunca hay un cruce entre reservas propias (solo los bloqueos de canal pueden cruzarse y quedan en hostal_ical_conflicts); rondas con violación = 0
+  ok  - (4d) sin candados retenidos al terminar
+  ok  - (4e) residual forzado (2 importaciones del mismo calendario + edición manual de un bloqueo recién creado), 12 intentos: interbloqueos de PostgreSQL=0; ediciones/importaciones primeras abortadas=0; la 2.ª importación terminó=5, falló limpiamente por tiempo de espera de fila (reintento en el siguiente ciclo)=7
+  ok  - (4e) sin candados retenidos tras el residual
+  ok  - no quedan conexiones de prueba abiertas
+✔ rollback LB-37B aplicado
+  ok  - rollback LB-37B: vuelven el trigger y la función de LB-37A (2 argumentos); la de 3 argumentos se elimina
+  ok  - rollback LB-37B: la auditoría se CONSERVA (2 registros)
+  ok  - rollback LB-37B: no borra datos
+  ok  - rollback LB-37B: hostal_ical_apply_feed vuelve al cuerpo de LB-35
+  ok  - rollback LB-37B: con LB-37A el origen 'ical:' vuelve a aceptarse (confirma que la protección pertenece a LB-37B)
+✔ el rollback LB-37B es idempotente
+✔ LB-37B se puede reinstalar tras el rollback
+  ok  - reinstalación LB-37B: el origen 'ical:' manual vuelve a rechazarse
+
+Resultado: 75 comprobaciones correctas, 0 fallidas

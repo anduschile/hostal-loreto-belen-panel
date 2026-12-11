@@ -9,6 +9,7 @@ import { HostalRoom, Guest } from "@/types/hostal";
 import { formatSantiagoShort } from "@/lib/public-api/format";
 import { stayOverlapsRange } from "@/lib/reservations/range";
 import { formatDateCL } from "@/lib/utils/date";
+import { reservationStatusLabel } from "@/lib/reservations/statusLabel";
 
 type Reservation = {
     id: number;
@@ -35,7 +36,9 @@ type Props = {
     to: string;
     rooms: HostalRoom[];
     guests: Guest[];
-    highlightCode?: string | null; // solicitud a resaltar (enlace directo del correo)
+    highlightCode?: string | null; // reserva a resaltar (enlace directo del correo o búsqueda por código)
+    searchedCode?: string | null; // PANEL-57: texto buscado en el buscador por código
+    searchNotFound?: boolean; // PANEL-57: la búsqueda no encontró ninguna reserva
     docControl?: boolean; // LB-EMP-02A: control documental activo en el servidor (muestra el acceso a «Documentos»)
 };
 
@@ -51,7 +54,7 @@ function overlapsRange(res: Reservation, from: string, to: string): boolean {
     return stayOverlapsRange(res.check_in, res.check_out, from, to);
 }
 
-export default function ReservasList({ initialReservations, from: activeFrom, to: activeTo, rooms, guests, highlightCode, docControl }: Props) {
+export default function ReservasList({ initialReservations, from: activeFrom, to: activeTo, rooms, guests, highlightCode, searchedCode, searchNotFound, docControl }: Props) {
     const router = useRouter();
     const [from, setFrom] = useState<string>(activeFrom);
     const [to, setTo] = useState<string>(activeTo);
@@ -68,9 +71,9 @@ export default function ReservasList({ initialReservations, from: activeFrom, to
     useEffect(() => {
         if (!highlightCode) return;
         const target = initialReservations.find((r) => r.code === highlightCode);
-        if (!target || target.status !== "pending") return;
+        if (!target || (target.status !== "pending" && !searchedCode)) return;
         document.getElementById(`reserva-${target.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-    }, [highlightCode, initialReservations]);
+    }, [highlightCode, initialReservations, searchedCode]);
     const [deletingId, setDeletingId] = useState<number | null>(null);
     const [actingId, setActingId] = useState<number | null>(null);
 
@@ -207,6 +210,26 @@ export default function ReservasList({ initialReservations, from: activeFrom, to
                     />
                 </div>
 
+                <form method="get" action="/panel/reservas" className="flex items-end gap-2" role="search" data-testid="reservas-buscador">
+                    <div className="flex flex-col">
+                        <label htmlFor="reservas-buscar" className="text-xs font-semibold text-gray-600 mb-1">
+                            Buscar por código
+                        </label>
+                        <input
+                            id="reservas-buscar"
+                            name="buscar"
+                            type="search"
+                            maxLength={64}
+                            defaultValue={searchedCode ?? ""}
+                            placeholder="Ej.: W20261210141020863"
+                            className="border rounded-md px-3 py-2 text-sm w-60 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                    </div>
+                    <button type="submit" className="h-[38px] px-4 rounded-md border border-blue-600 text-blue-700 text-sm font-semibold hover:bg-blue-50 transition-colors">
+                        Buscar
+                    </button>
+                </form>
+
                 <button
                     onClick={handleApply}
                     className="h-[38px] px-5 rounded-md bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors"
@@ -230,6 +253,12 @@ export default function ReservasList({ initialReservations, from: activeFrom, to
                 <span className="font-semibold">{to || "-"}</span>.
             </p>
 
+            {searchedCode && searchNotFound && (
+                <p className="text-sm text-amber-700" role="status" data-testid="reservas-buscar-sin-resultado">
+                    No se encontró ninguna reserva con el código «{searchedCode}».
+                </p>
+            )}
+
             {/* LISTA / VACÍO */}
             {(!filtered || filtered.length === 0) && (
                 <div className="border rounded-xl px-4 py-8 text-center text-sm text-gray-500 bg-white">
@@ -252,7 +281,7 @@ export default function ReservasList({ initialReservations, from: activeFrom, to
                         const outLabel = formatDateCL(String(res.check_out).slice(0, 10));
 
                         const isDeleting = deletingId === res.id;
-                        const isHighlighted = !!highlightCode && res.code === highlightCode && res.status === "pending";
+                        const isHighlighted = !!highlightCode && res.code === highlightCode && (res.status === "pending" || !!searchedCode);
 
                         return (
                             <div
@@ -271,12 +300,17 @@ export default function ReservasList({ initialReservations, from: activeFrom, to
                                                 </span>
                                             )}
                                         </div>
+                                        {res.code && (
+                                            <div className="text-[11px] font-mono text-gray-500" data-testid="reserva-codigo">
+                                                Código: {res.code}
+                                            </div>
+                                        )}
                                         <div className="text-xs text-gray-600">
                                             {roomName} — {inLabel} → {outLabel}
                                         </div>
                                         {res.status && (
-                                            <div className={`text-[11px] uppercase tracking-wide mt-1 ${res.status === "rechazada" ? "text-rose-500" : "text-gray-400"}`}>
-                                                Estado: {res.status}
+                                            <div className={`text-[11px] tracking-wide mt-1 ${res.status === "rechazada" ? "text-rose-500" : "text-gray-400"}`} data-status={res.status}>
+                                                Estado: {reservationStatusLabel(res.status)}
                                                 {res.status === "pending" && res.hold_expires_at && (
                                                     <span className="ml-2 normal-case text-amber-600">
                                                         vence {formatSantiagoShort(res.hold_expires_at)}

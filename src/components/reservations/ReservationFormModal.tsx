@@ -128,6 +128,9 @@ export default function ReservationFormModal({
     const [isSendingEmail, setIsSendingEmail] = useState(false);
     // Candado síncrono contra doble clic (el estado de React se actualiza tras el render).
     const submitLockRef = useRef(false);
+    // PANEL-55 C: versión (updated_at) de la reserva tal como se cargó en este formulario. Se envía al guardar; si otra persona la cambió, el servidor responde 409.
+    const versionRef = useRef<string | null>(null);
+    const [staleConflict, setStaleConflict] = useState(false);
 
     // Solapamiento con otras reservas de la misma habitación: bloquea el guardado (salvo superadmin autorizado)
     type OverlapConflict = {
@@ -162,6 +165,15 @@ export default function ReservationFormModal({
         const diff = differenceInDays(parseISO(formCheckOut), parseISO(formCheckIn));
         return diff > 0 ? diff : 0;
     }, [formCheckIn, formCheckOut]);
+
+    // PANEL-54: al editar, si cambia la duración se avisa que el importe acordado no se recalcula.
+    const originalNights = useMemo(() => {
+        const r: any = reservationToEdit;
+        if (!r?.check_in || !r?.check_out) return null;
+        const diff = differenceInDays(parseISO(String(r.check_out).slice(0, 10)), parseISO(String(r.check_in).slice(0, 10)));
+        return diff > 0 ? diff : null;
+    }, [reservationToEdit]);
+    const durationChanged = originalNights !== null && nights > 0 && nights !== originalNights;
 
     // Aviso de solapamiento: consulta con debounce cuando cambian habitación o fechas.
     // No bloquea el guardado; si la consulta falla, simplemente no se muestra nada.
@@ -319,10 +331,12 @@ export default function ReservationFormModal({
         };
         loadCompanies();
 
-        if (!isOpen) return;
+        if (!isOpen) { versionRef.current = null; return; }
 
         if (reservationToEdit) {
             const r: any = reservationToEdit;
+            // PANEL-55 C: la versión se fija al abrir el formulario con ESTA reserva (no cambia aunque el efecto se vuelva a ejecutar al cargar huéspedes).
+            if (versionRef.current === null) versionRef.current = typeof r.updated_at === "string" ? r.updated_at : null;
 
             setFormRoomId(String(r.room_id));
             setFormGuestId(String(r.guest_id));
@@ -681,7 +695,7 @@ export default function ReservationFormModal({
                 res = await fetch("/api/reservations", {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id: rAny.id, ...payload, ...(docReviewRef.current ? { doc_review: docReviewRef.current } : {}) }),
+                    body: JSON.stringify({ id: rAny.id, ...payload, expected_updated_at: versionRef.current, ...(docReviewRef.current ? { doc_review: docReviewRef.current } : {}) }),
                 });
                 docReviewRef.current = null;
             } else {
@@ -702,6 +716,11 @@ export default function ReservationFormModal({
                 setDocPending(pendingDocs);
                 return { ok: false, error: "documentacion_pendiente" };
             }
+            if (reservationToEdit && res.status === 409 && data?.code === "reservation_version_conflict") {
+                // Otra persona modificó la reserva: NO se escribió nada y los datos ingresados siguen en el formulario (se avisa abajo, sin cerrar).
+                setStaleConflict(true);
+                return { ok: false, error: "reserva_modificada" };
+            }
             if (res.status === 409 && data?.error === "habitacion_ocupada") {
                 // Cambió algo entre la consulta y el guardado: se muestra el mismo pop-up y el formulario sigue abierto.
                 const list = Array.isArray(data.conflicts) ? data.conflicts : [];
@@ -718,7 +737,10 @@ export default function ReservationFormModal({
             // In new reservation, data.data might be the object or ID. Adjust based on API.
             // Assuming data.data is the reservation object with an ID.
             const savedId = reservationToEdit ? rAny.id : (data.data?.id || data.id); // Adjust based on your API response structure
+            if (reservationToEdit && typeof data.data?.updated_at === "string") { versionRef.current = data.data.updated_at; setStaleConflict(false); }
 
+            // PANEL-54: cambió la duración de la estancia: el importe acordado NO se recalcula; se avisa para que se revise.
+            if (data?.warning === "duration_changed") toast.warning("La duración de la estancia cambió. El importe acordado no se recalculó automáticamente: revíselo.", { duration: 15000 });
             if (data?.doc_verification) toast.warning(data.doc_verification === "pendiente" ? "La documentación del check-out NO pudo comprobarse (fallo técnico). Quedó como «verificación pendiente» en el dashboard." : "La documentación del check-out NO pudo comprobarse ni dejarse registrada como pendiente. Avise a soporte y revise los documentos de esta reserva.", { duration: 15000 });
             return { ok: true, reservationId: Number(savedId), data: data };
 
@@ -749,7 +771,7 @@ export default function ReservationFormModal({
         }
 
         if (!result.ok) {
-            if (result.error === "habitacion_ocupada" || result.error === "documentacion_pendiente") toast.dismiss(toastId);
+            if (result.error === "habitacion_ocupada" || result.error === "documentacion_pendiente" || result.error === "reserva_modificada") toast.dismiss(toastId);
             else toast.error(result.error, { id: toastId });
             setIsSubmitting(false);
             submitLockRef.current = false;
@@ -794,7 +816,7 @@ export default function ReservationFormModal({
             result = { ok: false, error: err?.message || "Error al guardar la reserva" };
         }
         if (!result.ok) {
-            if (result.error === "habitacion_ocupada") toast.dismiss(toastId);
+            if (result.error === "habitacion_ocupada" || result.error === "reserva_modificada") toast.dismiss(toastId);
             else toast.error(result.error, { id: toastId });
             setIsSubmitting(false);
             submitLockRef.current = false;
@@ -925,6 +947,11 @@ export default function ReservationFormModal({
                             {reservationToEdit ? <EditIcon /> : <PlusIcon />}
                             {reservationToEdit ? "Editar Reserva" : "Nueva Reserva"}
                         </h3>
+                        {reservationToEdit && (reservationToEdit as { code?: string | null }).code && (
+                            <p className="text-sm font-mono text-gray-600" data-testid="reserva-detalle-codigo">
+                                Código: {(reservationToEdit as { code?: string | null }).code}
+                            </p>
+                        )}
                         <p className="text-sm text-gray-500">
                             Complete los datos solicitados
                         </p>
@@ -939,6 +966,23 @@ export default function ReservationFormModal({
                     </button>
                 </div>
 
+                {staleConflict && (
+                    <div role="alert" data-testid="reservation-stale-conflict" className="mx-6 mt-4 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+                        <p className="font-bold">La reserva fue modificada por otra persona</p>
+                        <p className="mt-1">Alguien cambió esta reserva después de que usted abrió el formulario. <b>Sus cambios NO se guardaron</b> y no se sobrescribió nada. Los datos que ingresó siguen en pantalla para que pueda copiarlos; para continuar debe actualizar los datos de la reserva.</p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                data-testid="reservation-stale-reload"
+                                className="rounded-lg bg-red-700 px-3 py-2 font-semibold text-white hover:bg-red-800"
+                                onClick={() => {
+                                    if (window.confirm("Se cerrará el formulario y se descartarán los cambios que ingresó. ¿Actualizar los datos de la reserva?")) { setStaleConflict(false); onSuccess(); onClose(); }
+                                }}
+                            >Descartar mis cambios y actualizar</button>
+                            <button type="button" className="rounded-lg border border-red-300 bg-white px-3 py-2 font-medium text-red-900 hover:bg-red-100" onClick={() => setStaleConflict(false)}>Seguir viendo mis datos</button>
+                        </div>
+                    </div>
+                )}
                 <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto">
                     <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
                         {/* LEFT COLUMN */}
@@ -1019,7 +1063,7 @@ export default function ReservationFormModal({
                                                     <option value="">-- Seleccionar --</option>
                                                     {rooms.map((r) => (
                                                         <option key={r.id} value={r.id}>
-                                                            {r.name} - {r.room_type} (Cap: {r.capacity_adults})
+                                                            {r.name} - {r.room_type} (Cap: {r.capacity_adults}{r.capacity_children > 0 ? `+${r.capacity_children}` : ""})
                                                         </option>
                                                     ))}
                                                 </select>
@@ -1097,6 +1141,11 @@ export default function ReservationFormModal({
                                         <span className="text-sm font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full">
                                             {nights} Noches
                                         </span>
+                                        {durationChanged && (
+                                            <span className="ml-2 text-xs text-amber-700" data-testid="duration-changed-warning">
+                                                Cambió la duración ({originalNights} → {nights}). El importe acordado no se recalcula: revíselo.
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
 

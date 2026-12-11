@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { reservationStatusLabel } from "@/lib/reservations/statusLabel";
 import { useRouter } from "next/navigation";
 import { DaybookEntry } from "@/lib/data/daybook";
 import { toast } from "sonner";
@@ -212,7 +213,7 @@ export default function DaybookClient({ initialDate, entries }: Props) {
                             r.status === "checked_in" ? "bg-blue-50 border-blue-200 text-blue-700" :
                                 "bg-gray-100 text-gray-600"
                             }`}>
-                            {r.status}
+                            {reservationStatusLabel(r.status)}
                         </span>
                     </div>
                 </div>

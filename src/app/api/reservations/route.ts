@@ -11,10 +11,17 @@ import {
     ReservationSchema,
     ReservationUpdateSchema,
 } from "@/lib/validators/reservations";
-import { guardOverlap, fetchStoredReservation } from "@/lib/reservations/overlapGuard";
-import { appendNote } from "@/lib/reservations/overlap";
+import { guardOverlap, fetchStoredReservation, overlapRejection, originRejection } from "@/lib/reservations/overlapGuard";
+import { appendNote, isReservedSource, resolveManualSource } from "@/lib/reservations/overlap";
+import { buildDatesEditNote, nightsBetweenISO } from "@/lib/reservations/move";
 import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
+import { VERSION_CONFLICT_CODE, VERSION_CONFLICT_MESSAGE, VERSION_REQUIRED_CODE, isVersionConflict, parseExpectedVersion, sameVersion } from "@/lib/reservations/version";
+
+/** PANEL-55 C: 409 con código identificable; no se escribió nada. */
+function versionConflictResponse() {
+    return NextResponse.json({ ok: false, error: "reserva_modificada", code: VERSION_CONFLICT_CODE, message: VERSION_CONFLICT_MESSAGE }, { status: 409 });
+}
 
 export const dynamic = "force-dynamic";
 
@@ -72,6 +79,11 @@ export async function POST(req: Request) {
 
         const parsed = ReservationSchema.parse(body);
 
+        // LB-37B: el origen de canal (ical:/channel:) lo establece solo la importación iCal, nunca una alta manual.
+        if (isReservedSource(parsed.source)) {
+            return NextResponse.json({ ok: false, error: "origen_reservado" }, { status: 403 });
+        }
+
         // Si es external, asegurar que room_id no rompa FK if using 0 or null?
         // En data layer `mapToDb` lo pasamos. Si la DB admite null, bien.
         // Si no, la DB fallará. Asumimos que la migración corrió y room_id es nullable.
@@ -91,7 +103,7 @@ export async function POST(req: Request) {
         const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry, checkOut: parsed.check_out });
         if ("body" in direct) return NextResponse.json(direct.body, { status: direct.status });
 
-        const created = await createReservation(parsed);
+        const created = await createReservation(parsed, { overlapActor: "actor" in guard ? guard.actor : null });
         const histVerification = "reason" in direct && direct.reason ? await recordHistoricalCreate(created.id, direct.reason as string, () => actorRef(auth.user)) : null;
 
         // --- TRIGGER PAGOS EXTERNOS ---
@@ -107,6 +119,9 @@ export async function POST(req: Request) {
 
         return NextResponse.json({ ok: true, data: created, ...(histVerification && histVerification !== "registrado" ? { doc_verification: histVerification } : {}) });
     } catch (e: any) {
+        // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
+        const busy = overlapRejection(e) ?? originRejection(e);
+        if (busy) return busy;
         return NextResponse.json(
             { ok: false, error: e.message },
             { status: 400 }
@@ -131,8 +146,22 @@ export async function PUT(req: Request) {
 
         const parsed = ReservationUpdateSchema.parse(body);
 
+        // PANEL-55 C: la edición exige la versión (updated_at) de la reserva que el operador cargó. Sin ella no se escribe (falla cerrado): un cliente antiguo o una
+        // petición manual no puede sobrescribir en silencio. La comprobación definitiva es atómica en la escritura (abajo); esta es solo la salida temprana sin efectos.
+        const expectedVersion = parseExpectedVersion(body.expected_updated_at);
+        if (!expectedVersion) {
+            return NextResponse.json({ ok: false, error: "version_requerida", code: VERSION_REQUIRED_CODE, message: "Falta la versión de la reserva: recargue la página y vuelva a abrir el formulario." }, { status: 428 });
+        }
+
         // Solo se valida si cambió habitación/fechas/estado hacia uno que bloquea.
         const prev = await fetchStoredReservation(parsed.id);
+        if (!prev) return NextResponse.json({ ok: false, error: "reserva_inexistente" }, { status: 404 });
+        if (!sameVersion(prev.updated_at, expectedVersion)) return versionConflictResponse();
+
+        // LB-37B: el origen de canal no se escribe a mano ni se pierde: una reserva importada conserva su origen y una manual no puede adoptar uno de canal.
+        const src = resolveManualSource(prev?.source, parsed.source);
+        if ("error" in src) return NextResponse.json({ ok: false, error: src.error }, { status: 403 });
+        parsed.source = src.source;
 
         // LB-EMP-02A: el formulario también puede poner «checked_out»: misma comprobación documental, validada en el servidor.
         const gate = await guardCheckout({
@@ -152,7 +181,18 @@ export async function PUT(req: Request) {
         if ("response" in guard) return guard.response;
         if (guard.notesLine) parsed.notes = appendNote(parsed.notes, guard.notesLine);
 
-        const updated = await updateReservation(parsed.id, parsed);
+        // PANEL-54: un cambio de fechas queda en el historial (actor, valores anteriores y nuevos). El importe NO se recalcula.
+        let durationChanged = false;
+        if (prev && parsed.check_in && parsed.check_out) {
+            const pIn = String(prev.check_in).slice(0, 10), pOut = String(prev.check_out).slice(0, 10);
+            const nIn = String(parsed.check_in).slice(0, 10), nOut = String(parsed.check_out).slice(0, 10);
+            if (pIn !== nIn || pOut !== nOut) {
+                durationChanged = nightsBetweenISO(pIn, pOut) !== nightsBetweenISO(nIn, nOut);
+                parsed.notes = appendNote(parsed.notes, buildDatesEditNote({ check_in: pIn, check_out: pOut }, { check_in: nIn, check_out: nOut }, await actorRef(auth.user)));
+            }
+        }
+
+        const updated = await updateReservation(parsed.id, parsed, { overlapActor: "actor" in guard ? guard.actor : null, expectedUpdatedAt: expectedVersion });
 
         // --- TRIGGER PAGOS EXTERNOS (Actualización) ---
         if (parsed.fulfillment_type === 'EXTERNAL') {
@@ -165,8 +205,13 @@ export async function PUT(req: Request) {
             );
         }
 
-        return NextResponse.json({ ok: true, data: updated, ...(gate.verification ? { doc_verification: gate.verification } : {}) });
+        return NextResponse.json({ ok: true, data: updated, ...(durationChanged ? { warning: "duration_changed" } : {}), ...(gate.verification ? { doc_verification: gate.verification } : {}) });
     } catch (e: any) {
+        // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
+        if (isVersionConflict(e)) return versionConflictResponse();
+        if (e?.code === "NOT_FOUND") return NextResponse.json({ ok: false, error: "reserva_inexistente" }, { status: 404 });
+        const busy = overlapRejection(e) ?? originRejection(e);
+        if (busy) return busy;
         return NextResponse.json(
             { ok: false, error: e.message },
             { status: 400 }

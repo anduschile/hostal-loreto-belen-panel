@@ -37,6 +37,7 @@ export const PERMISSIONS = {
     "reports:read": FRONT,
     "docs:read": FRONT, // LB-EMP-02A: control documental de salidas y referencias documentales
     "rooms:read": FRONT, // las habitaciones incluyen tarifa, capacidad y disponibilidad comercial
+    "ical:read": FRONT, // LB-35: estado de los calendarios iCal (Booking/Airbnb) y alertas de conflicto; sin URL privadas
     "housekeeping:read": FLOOR,
     // Creación / modificación
     "reservations:write": FRONT,
@@ -52,6 +53,7 @@ export const PERMISSIONS = {
     "meals:write": FRONT,
     "rooms:status": FRONT, // estado de la habitación (disponible/ocupada/mantenimiento/fuera de servicio) = disponibilidad comercial
     "rooms:write": FRONT, // alta/edición completa (código, capacidad, tarifa)
+    "ical:sync": FRONT, // LB-35: lanzar una sincronización manual (no cambia la configuración)
     "housekeeping:write": FLOOR,
     // Eliminación
     "reservations:delete": FRONT,
@@ -65,6 +67,7 @@ export const PERMISSIONS = {
     "quotes:settings": ADMIN,
     "companies:terms": ADMIN, // LB-EMP-01A: condiciones comerciales y documentales por empresa (configuración sensible)
     "docs:adjust": ADMIN, // LB-EMP-02A: ajuste justificado de los requisitos documentales de una operación
+    "ical:admin": ADMIN, // LB-35: URL privadas de importación/exportación, activar/desactivar calendarios (configuración sensible)
     "audit:read": ADMIN,
     // Sesión propia
     "session:me": ALL,
@@ -99,6 +102,7 @@ export const PAGE_PERMISSIONS = {
     "/panel/menus/programar": "menus:write",
     "/panel/reportes": "reports:read",
     "/panel/habitaciones": "rooms:read",
+    "/panel/calendarios-externos": "ical:read", // LB-35: sincronización iCal con Booking y Airbnb
     "/panel/housekeeping": "housekeeping:read",
     "/panel/usuarios": "users:admin",
     "/panel/auditoria": "audit:read",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import {
     format,
     startOfWeek,
@@ -23,6 +23,9 @@ import { useRouter } from "next/navigation";
 import CalendarMonthView from "./CalendarMonthView";
 import CalendarTimelineView from "./CalendarTimelineView";
 import { ExternalLink } from "lucide-react";
+import { toast } from "sonner";
+import MoveReservationDialog from "./MoveReservationDialog";
+import { addDaysISO, nightsBetweenISO } from "@/lib/reservations/move";
 
 type Props = {
     initialData: CalendarData;
@@ -60,6 +63,51 @@ export default function CalendarWrapper({
         checkOut?: string;
         roomId?: number;
     }>({});
+
+    // LB-36: traslado de reservas entre habitaciones (arrastre o botón/selector)
+    // PANEL-54: grabDate = día de la estancia que se agarró; el desplazamiento = día donde se suelta − grabDate.
+    const [drag, setDrag] = useState<{ reservationId: number; fromRoomId: number; grabDate: string } | null>(null);
+    const [moveDialog, setMoveDialog] = useState<{ reservation: CalendarReservation; targetId: number | null; checkIn: string } | null>(null);
+    // Copia del estado antes del movimiento provisional (ref: el rollback se llama en el mismo manejador async, un state quedaría obsoleto).
+    const moveSnapshot = useRef<CalendarData | null>(null);
+
+    const handleDragStartMove = (res: CalendarReservation, grabDate: string) => {
+        if (res.room_id == null) return;
+        setDrag({ reservationId: res.id, fromRoomId: res.room_id, grabDate });
+    };
+    const handleDragEndMove = () => setDrag(null);
+    const handleDropOnRoom = (res: CalendarReservation, roomId: number, dropDate: string) => {
+        const grab = drag?.grabDate ?? res.check_in;
+        setDrag(null);
+        const delta = nightsBetweenISO(grab, dropDate);
+        if (roomId === res.room_id && delta === 0) {
+            toast.info("Sin cambios: la reserva se soltó en su misma habitación y fechas.");
+            return;
+        }
+        // La disponibilidad del destino se verifica en el diálogo (habitación y fechas nuevas); nada se escribe hasta confirmar.
+        setMoveDialog({ reservation: res, targetId: roomId, checkIn: addDaysISO(res.check_in, delta) });
+    };
+    const handleMoveClick = (res: CalendarReservation) => setMoveDialog({ reservation: res, targetId: null, checkIn: res.check_in });
+
+    const applyOptimisticMove = (toRoomId: number, checkIn: string, checkOut: string) => {
+        if (!moveDialog) return;
+        moveSnapshot.current = data;
+        setData((d) => ({
+            ...d,
+            reservations: d.reservations.map((r) => (r.id === moveDialog.reservation.id ? { ...r, room_id: toRoomId, check_in: checkIn, check_out: checkOut } : r)),
+        }));
+    };
+    const rollbackMove = () => {
+        if (moveSnapshot.current) setData(moveSnapshot.current);
+        moveSnapshot.current = null;
+    };
+    const handleMoved = () => {
+        moveSnapshot.current = null;
+        setMoveDialog(null);
+        toast.success("Reserva trasladada");
+        fetchData();
+        router.refresh();
+    };
 
     // 🔹 Tipos de habitación dinámicos (desde la BD real)
     const roomTypeOptions = useMemo(
@@ -213,9 +261,27 @@ export default function CalendarWrapper({
                         end={end}
                         onReservationClick={handleReservationClick}
                         onEmptyClick={handleEmptyClickRoom}
+                        drag={drag}
+                        onDragStartMove={handleDragStartMove}
+                        onDragEndMove={handleDragEndMove}
+                        onDropOnRoom={handleDropOnRoom}
+                        onMoveClick={handleMoveClick}
                     />
                 )}
             </div>
+
+            {moveDialog && (
+                <MoveReservationDialog
+                    reservation={moveDialog.reservation}
+                    rooms={masterRooms}
+                    initialTargetId={moveDialog.targetId}
+                    initialCheckIn={moveDialog.checkIn}
+                    onClose={() => setMoveDialog(null)}
+                    onApplyOptimistic={applyOptimisticMove}
+                    onRollback={rollbackMove}
+                    onMoved={handleMoved}
+                />
+            )}
 
             {/* MODAL */}
             <ReservationFormModal

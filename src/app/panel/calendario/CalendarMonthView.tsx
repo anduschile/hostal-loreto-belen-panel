@@ -166,6 +166,7 @@ export default function CalendarMonthView({ currentDate, rooms, reservations, on
                                                             reservation={res}
                                                             onClick={() => onReservationClick(res)}
                                                             viewMode="month"
+                                                            roomLabel={room.name}
                                                         />
                                                     </div>
                                                 )

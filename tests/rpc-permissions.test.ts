@@ -83,6 +83,34 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
             continue;
         }
+        // LB-35: sincronización iCal. db.ts crea el cliente de SERVIDOR; sync.ts lo recibe inyectado (RPC propias hostal_ical_*, solo service_role).
+        if (rel === "lib/ical/db.ts") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
+        if (/^app\/api\/(ical\/|public\/ical)/.test(rel)) { // rutas iCal: llegan a la base solo a través del adaptador de servidor lib/ical/db.ts
+            assert.match(src, /from "@\/lib\/ical\/db"/, `.rpc() sin el adaptador de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
+        // LB-36/LB-37: traslado atómico de reservas (RPC propia hostal_move_reservation, solo service_role; migración propuesta, no aplicada).
+        if (rel === "lib/reservations/moveService.ts") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
+        // LB-37A: escritura con solapamiento autorizado por superadmin (RPC propia, solo service_role). Ambos archivos usan el cliente de SERVIDOR.
+        if (rel === "lib/data/reservations.ts" || rel === "app/api/reservations/[id]/status/route.tsx") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.match(src, /hostal_reservation_write_overlap_authorized/);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
+        if (rel === "lib/ical/sync.ts") {
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY|createClient/);
+            continue;
+        }
         assert.ok(rel.startsWith("app/api/public/"), `.rpc() fuera de la API pública: ${rel}`);
         assert.match(src, /@\/lib\/supabase\/server/, `.rpc() sin cliente de servidor: ${rel}`);
         assert.doesNotMatch(src, /"use client"/);
@@ -100,4 +128,18 @@ test("los parámetros que envía la API coinciden con la firma de la función ve
     // Y los tipos de la migración de permisos corresponden a esos 12 parámetros.
     assert.equal(declared.length, 12);
     assert.equal(SIG.split("(")[1].split(",").length, 12);
+});
+
+test("LB-37: los parámetros del traslado coinciden con la firma versionada y la función no es ejecutable por anon/authenticated", () => {
+    // PANEL-55 A reemplazó la firma de LB-36/LB-37A (6 argumentos) por una de 9 (con fechas); la vigente es la última.
+    const mig = read("supabase/migrations/20261210120000_panel55a_move_with_dates.sql");
+    const sig = mig.match(/create or replace function public\.hostal_move_reservation\(([\s\S]*?)\)\s*returns/i)![1];
+    const declared = [...sig.matchAll(/(p_\w+)\s+\w+/g)].map((m) => m[1]).sort();
+    const svc = read("src/lib/reservations/moveService.ts");
+    const call = svc.match(/rpc\("hostal_move_reservation",\s*\{([\s\S]*?)\}\)/)![1];
+    const sent = [...call.matchAll(/(p_\w+):/g)].map((m) => m[1]).sort();
+    assert.deepEqual(sent, declared);
+    assert.match(mig, /revoke execute on function public\.hostal_move_reservation\(bigint, bigint, bigint, date, date, text, date, date, text\) from public, anon, authenticated/);
+    assert.match(mig, /grant execute on function public\.hostal_move_reservation\(bigint, bigint, bigint, date, date, text, date, date, text\) to service_role/);
+    assert.match(mig, /security definer set search_path = pg_catalog, public/);
 });

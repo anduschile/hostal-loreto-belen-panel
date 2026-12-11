@@ -1,6 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetchAll";
 import { checkoutIsStrict } from "@/lib/reservations/range";
+import { isIsoDay, nightsBetweenISO } from "@/lib/reservations/move";
+import { writeWithUniqueCode } from "@/lib/reservations/codes";
+import { escapeLike, type CodeSearchTarget } from "@/lib/reservations/codeSearch";
 
 const TABLE_NAME = "hostal_reservations";
 
@@ -23,6 +26,7 @@ type ReservationDbPayload = {
   company_id?: number | null;
   check_in?: string;
   check_out?: string;
+  nights?: number;
   status?: string;
   total_price?: number | null;
   notes?: string | null;
@@ -90,6 +94,10 @@ function mapToDb(input: any): ReservationDbPayload {
     external_notes: input.external_notes ?? null,
   };
 
+  // PANEL-54: las noches las calcula el SERVIDOR a partir de las fechas efectivas (el formulario solo las muestra).
+  const ci = String(input.check_in ?? "").slice(0, 10), co = String(input.check_out ?? "").slice(0, 10);
+  if (isIsoDay(ci) && isIsoDay(co) && nightsBetweenISO(ci, co) >= 1) payload.nights = nightsBetweenISO(ci, co);
+
   // Solo tocamos code si viene en el payload
   if (input.code !== undefined) {
     const trimmed = String(input.code).trim();
@@ -97,11 +105,6 @@ function mapToDb(input: any): ReservationDbPayload {
   }
 
   return payload;
-}
-
-function generateCode(): string {
-  const stamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
-  return `R${stamp}`;
 }
 
 // ---------- QUERIES PRINCIPALES ----------
@@ -140,6 +143,7 @@ export async function getReservations(filters: ReservationFilters = {}) {
       discount_type_snapshot,
       discount_value_snapshot,
       credit_days_snapshot,
+      updated_at,
       hostal_rooms ( id, name, room_type, code ),
       hostal_guests ( id, full_name, phone, email, document_id ),
       hostal_companies ( id, name )
@@ -237,6 +241,25 @@ export async function getReservationByCode(code: string) {
   }
 }
 
+/**
+ * PANEL-57: búsqueda por código desde la Lista de Reservas. Coincidencia exacta sin distinguir mayúsculas;
+ * si no hay, una coincidencia parcial solo cuenta cuando es única. Nunca lanza: ante un fallo devuelve null.
+ */
+export async function searchReservationByCode(query: string) {
+  try {
+    const q = escapeLike(query);
+    const cols = "code, check_in, check_out, status, source";
+    const supabase = createClient();
+    const exact = await supabase.from(TABLE_NAME).select(cols).ilike("code", q).limit(2);
+    if (!exact.error && exact.data && exact.data.length === 1) return exact.data[0] as unknown as CodeSearchTarget;
+    const part = await supabase.from(TABLE_NAME).select(cols).ilike("code", "%" + q + "%").limit(2);
+    if (!part.error && part.data && part.data.length === 1) return part.data[0] as unknown as CodeSearchTarget;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getReservationById(id: number) {
   const supabase = createClient();
 
@@ -269,6 +292,7 @@ export async function getReservationById(id: number) {
       discount_type_snapshot,
       discount_value_snapshot,
       credit_days_snapshot,
+      updated_at,
       hostal_rooms ( id, name, room_type, code ),
       hostal_guests ( id, full_name, phone, email, document_id ),
       hostal_companies ( id, name )
@@ -287,45 +311,72 @@ export async function getReservationById(id: number) {
 
 // ---------- MUTACIONES ----------
 
-export async function createReservation(payload: any) {
+/** Error de escritura que conserva el código SQLSTATE y el detalle de PostgREST (p. ej. 23P01 «habitacion_ocupada», LB-37A). */
+function writeError(error: { message: string; code?: string; details?: string }) {
+  return Object.assign(new Error(error.message), { code: error.code, details: error.details });
+}
+
+/**
+ * `overlapActor`: solo cuando el servidor ya verificó que quien escribe es superadmin y autorizó el solapamiento (identifica al actor para la auditoría de la base). Entonces se escribe con
+ * hostal_reservation_write_overlap_authorized (solo service_role), que marca ÚNICAMENTE esa transacción para que el trigger acepte el cruce.
+ */
+export async function createReservation(payload: any, opts: { overlapActor?: string | null } = {}) {
   const supabase = createClient();
   let dbPayload = mapToDb(payload);
 
-  // Aseguramos code NO nulo
-  if (!dbPayload.code || dbPayload.code === null) {
-    dbPayload.code = generateCode();
-  }
+  // Si el payload trae un código propio se respeta (y una colisión es un error real). Si no, el servidor lo genera y, ante una colisión del
+  // índice único del código, reintenta con otro (PANEL-61). Cada intento es una sola sentencia atómica: un fallo no deja nada escrito.
+  const write = (code: string) => (opts.overlapActor
+    ? supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: null, p_row: { ...dbPayload, code }, p_actor: opts.overlapActor })
+    : supabase.from(TABLE_NAME).insert({ ...dbPayload, code }).select().single());
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .insert(dbPayload)
-    .select()
-    .single();
+  const { data, error } = dbPayload.code
+    ? await write(dbPayload.code)
+    : await writeWithUniqueCode<any>(write);
 
   if (error) {
     console.error("Error createReservation:", error);
-    throw new Error(error.message);
+    throw writeError(error);
   }
 
   return data;
 }
 
-export async function updateReservation(id: number, payload: any) {
+/**
+ * `expectedUpdatedAt` (PANEL-55 C): versión de la reserva que el operador cargó. Si se indica, la escritura es CONDICIONAL en la misma sentencia
+ * (UPDATE ... WHERE id = ? AND updated_at = ?; con solapamiento autorizado, el mismo control dentro de la RPC): si otra persona la cambió antes, no se
+ * escribe nada y se lanza un error con code "VERSION_CONFLICT" (la ruta lo traduce a 409). No hay consulta previa desprotegida.
+ */
+export async function updateReservation(id: number, payload: any, opts: { overlapActor?: string | null; expectedUpdatedAt?: string | null } = {}) {
   const supabase = createClient();
   const dbPayload = mapToDb(payload);
+  const expected = opts.expectedUpdatedAt ?? null;
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .update(dbPayload)
-    .eq("id", id)
-    .select()
-    .single();
-
-  if (error) {
-    console.error("Error updateReservation:", error);
-    throw new Error(error.message);
+  if (opts.overlapActor) {
+    const { data, error } = await supabase.rpc("hostal_reservation_write_overlap_authorized", {
+      p_id: id, p_row: dbPayload, p_actor: opts.overlapActor, ...(expected ? { p_expected_updated_at: expected } : {}),
+    });
+    if (error) {
+      if (/reserva_modificada/.test(error.message ?? "")) throw Object.assign(new Error("reserva_modificada"), { code: "VERSION_CONFLICT" });
+      console.error("Error updateReservation:", error);
+      throw writeError(error);
+    }
+    return data;
   }
 
+  let q = supabase.from(TABLE_NAME).update(dbPayload).eq("id", id);
+  if (expected) q = q.eq("updated_at", expected);
+  const { data, error } = await q.select().maybeSingle();
+  if (error) {
+    console.error("Error updateReservation:", error);
+    throw writeError(error);
+  }
+  if (!data) {
+    // 0 filas: o la reserva ya no existe o cambió desde que se cargó el formulario (la sentencia no escribió nada).
+    const { data: still } = await supabase.from(TABLE_NAME).select("id").eq("id", id).maybeSingle();
+    if (still && expected) throw Object.assign(new Error("reserva_modificada"), { code: "VERSION_CONFLICT" });
+    throw Object.assign(new Error("reserva_inexistente"), { code: "NOT_FOUND" });
+  }
   return data;
 }
 

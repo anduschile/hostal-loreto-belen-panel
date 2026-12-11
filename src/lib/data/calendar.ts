@@ -6,7 +6,8 @@ export type CalendarRoom = {
     id: number;
     name: string;
     type: string;
-    capacity: number;
+    capacity: number; // adultos de la capacidad nominal (capacity_adults)
+    capacity_children?: number; // plaza adicional para niños (capacity_children); capacidad total = adultos + niños
     status: string;
 };
 
@@ -38,6 +39,8 @@ export type CalendarReservation = {
     external_lodging_name?: string | null;
     // Marcado de solapamiento (calendario): códigos de las reservas con las que se cruza
     hold_expires_at?: string | null;
+    /** Versión de la reserva (PANEL-55 C): el formulario de edición la devuelve al guardar. */
+    updated_at?: string | null;
     overlaps_with?: string[];
 };
 
@@ -64,7 +67,7 @@ export async function getCalendarData(
     // 1. Habitaciones (ordenadas por sort_order y luego id)
     let roomsQuery = supabase
         .from("hostal_rooms")
-        .select("id, name, room_type, capacity_adults, status")
+        .select("id, name, room_type, capacity_adults, capacity_children, status")
         .order("sort_order", { ascending: true })
         .order("id", { ascending: true });
 
@@ -95,7 +98,7 @@ export async function getCalendarData(
       adults, children, code, source,
       invoice_number, invoice_status, invoice_notes, invoice_date, companions_json,
       company_name_snapshot, billing_type,
-      fulfillment_type, external_lodging_name,
+      fulfillment_type, external_lodging_name, updated_at,
       hostal_guests ( full_name ),
       hostal_companies ( name )
     `
@@ -130,6 +133,7 @@ export async function getCalendarData(
         name: r.name,
         type: r.room_type,
         capacity: r.capacity_adults,
+        capacity_children: r.capacity_children ?? 0,
         status: r.status,
     }));
 
@@ -163,6 +167,7 @@ export async function getCalendarData(
         billing_type: r.billing_type,
         fulfillment_type: r.fulfillment_type,
         external_lodging_name: r.external_lodging_name,
+        updated_at: r.updated_at ?? null,
     }));
 
     // hold_expires_at (solicitudes web provisorias): consulta aparte y tolerante a fallos.

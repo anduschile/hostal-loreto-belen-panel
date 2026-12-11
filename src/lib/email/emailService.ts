@@ -26,7 +26,7 @@ export async function sendEmail({ to, subject, html, attachments }: SendEmailPar
     }
 
     const { data, error } = await resend.emails.send({
-        from: "Hostal Loreto Belén <reservas@hostalloretobelen.cl>", // Or a verified domain
+        from: "Hostal Loreto Belén <reservas@loretobelen.cl>", // Dominio verificado en Resend (loretobelen.cl)
         // If you don't have a specific domain verified in Resend, use 'onboarding@resend.dev' for testing
         // or throw error if 'from' domain is not set. 
         // Fallback for safety in early dev:
