@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetchAll";
 import { checkoutIsStrict } from "@/lib/reservations/range";
 import { isIsoDay, nightsBetweenISO } from "@/lib/reservations/move";
+import { writeWithUniqueCode } from "@/lib/reservations/codes";
 import { escapeLike, type CodeSearchTarget } from "@/lib/reservations/codeSearch";
 
 const TABLE_NAME = "hostal_reservations";
@@ -104,11 +105,6 @@ function mapToDb(input: any): ReservationDbPayload {
   }
 
   return payload;
-}
-
-function generateCode(): string {
-  const stamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
-  return `R${stamp}`;
 }
 
 // ---------- QUERIES PRINCIPALES ----------
@@ -328,18 +324,15 @@ export async function createReservation(payload: any, opts: { overlapActor?: str
   const supabase = createClient();
   let dbPayload = mapToDb(payload);
 
-  // Aseguramos code NO nulo
-  if (!dbPayload.code || dbPayload.code === null) {
-    dbPayload.code = generateCode();
-  }
+  // Si el payload trae un código propio se respeta (y una colisión es un error real). Si no, el servidor lo genera y, ante una colisión del
+  // índice único del código, reintenta con otro (PANEL-61). Cada intento es una sola sentencia atómica: un fallo no deja nada escrito.
+  const write = (code: string) => (opts.overlapActor
+    ? supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: null, p_row: { ...dbPayload, code }, p_actor: opts.overlapActor })
+    : supabase.from(TABLE_NAME).insert({ ...dbPayload, code }).select().single());
 
-  const { data, error } = opts.overlapActor
-    ? await supabase.rpc("hostal_reservation_write_overlap_authorized", { p_id: null, p_row: dbPayload, p_actor: opts.overlapActor })
-    : await supabase
-        .from(TABLE_NAME)
-        .insert(dbPayload)
-        .select()
-        .single();
+  const { data, error } = dbPayload.code
+    ? await write(dbPayload.code)
+    : await writeWithUniqueCode<any>(write);
 
   if (error) {
     console.error("Error createReservation:", error);
