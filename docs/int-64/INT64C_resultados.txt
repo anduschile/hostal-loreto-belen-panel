@@ -1,0 +1,79 @@
+INT-64C — resultados locales finales
+Fecha de trabajo: 13-dic-2026 (America/Santiago).
+Base: dd40e39b2f85cabb7eb5b8ba0add6da8dd7f3205.
+Rama: feature/int64-integracion-canales. Sin commit.
+
+PostgreSQL 17.12 local descartable: 53 comprobaciones, 0 fallidas.
+Incluye aplicación idempotente; RPC pública intacta; candidata exacta sin autofusión;
+preservación íntegra por huella de la fila administrativa (incluye huésped, facturación,
+pagos acumulados, referencias e historial); vínculo exacto; reimportación; cancelación
+vinculada; parcial rechazada; eventos diferentes de fechas iguales; clasificación
+independiente; cambios de fechas; traslado; copias confirmadas; UID transformado;
+cancelación sin residuos de copia; retención conservadora y liberación humana;
+roles SQL; dos decisiones concurrentes con CAS; feed concurrente con revisión;
+fallo de red; bandera apagada; migración ausente; holds pendientes no conciliables;
+recuperación de bloqueo borrado; ocupación por habitación; checkout exclusivo;
+rollback idempotente, conservación de auditoría y reinstalación.
+Cada ejecución crea un cluster distinto en /tmp; no carga .env ni acepta DB remota.
+Cluster detenido y eliminado al finalizar; puerto 54364 sin servidor al cierre.
+
+Rutas/permisos/RPC/frescura: 37 pruebas aprobadas, 0 fallidas.
+node --import tsx --experimental-test-module-mocks --test tests/ical-routes.test.ts tests/ical-guard.test.ts tests/rpc-permissions.test.ts
+Incluye validación estricta; actor desde sesión; falta de migración; versión obsoleta;
+exclusión de bloqueos del registro de huéspedes; importación y exportación cerradas
+si falta la migración. Fronteras de Auth y Supabase simuladas; sin correos ni feeds reales.
+
+Navegador: 10 comprobaciones aprobadas, 0 fallidas.
+Componente IcalClient real; API y sesión ficticias; servidor efímero loopback.
+Confirma vínculo exacto, explica parcial sin fusión, confirma copia y rechaza coincidencia,
+reabre/libera, muestra historial de usuario/fecha/acción, respeta recepción y suspende
+sincronización si falta revisión. Sin errores JavaScript. Playwright 1.66.0 y Chromium de
+caché; bibliotecas NSS/NSPR extraídas únicamente en /tmp.
+No constituye una prueba integrada de navegador contra Supabase gestionado.
+
+Inventario estático de autorización: 1 prueba aprobada para todos los handlers privados,
+incluidos GET y POST /api/ical/review.
+Parser/exportador/SSRF se reutilizan: sus pruebas focalizadas pasaron en esta etapa.
+No se ejecutó la suite histórica completa.
+
+ESLint: sin errores en sync.ts, IcalClient.tsx, la nueva ruta de revisión y exportación.
+git diff --check: correcto.
+TSC global: 10 errores preexistentes en execute-corrections, exportación de comidas,
+MenuPriceManager, WhatsappPreviewModal, ReservationFormModal y payments.
+Sin diagnósticos en los archivos modificados por INT-64C. No se corrigieron módulos ajenos.
+No se ejecutó build ni deploy.
+
+Reproducibilidad de dependencias: en INT-64B npm ci detectó un lockfile incompleto
+(@emnapi/runtime y @emnapi/core). Se instaló localmente sin escribir el lockfile.
+El entorno local tiene Next 16.5.1 y el lockfile registra 16.5.0. No se cambiaron
+versiones declaradas ni package-lock.json en INT-64C. Antes de una publicación se
+requiere una instalación reproducible validada; no se presenta esta sesión como build
+idéntico al publicado. El motor SQL se probó en PostgreSQL 17.12, igual versión mayor
+que el testing acreditado.
+
+Estado externo: sin operaciones de escritura a Supabase remoto durante INT-64C.
+Sin descargas de feeds reales en esta etapa, sin activación de calendarios, sin cron,
+sin modificaciones de Booking/Airbnb/WEB/producción y sin cambios en copias históricas.
+La migración y su reversión son propuestas sin aplicación remota.
+No se guardaron URLs privadas, tokens ni datos personales en estos artefactos.
+
+Dictamen: APTO CON CONDICIONES para iniciar INT-64D en testing gestionado con autorización
+nueva. Pendientes: PostgREST y sesión real, permisos/flujo de pantallas gestionados,
+comparación de dependencias administrativas y cobertura comercial. No está acreditada
+una reserva nativa Airbnb ni la transformación real de UID por Airbnb. No autoriza
+activación productiva ni cambios de conexiones externas.
+
+Actualización INT-64D, 13-dic-2026: el dictamen anterior queda sustituido por
+NO APTO para aplicar la propuesta actual. Controles complementarios reprodujeron
+pérdida de exportación al cambiar fechas de un independiente, exclusión indebida por
+vínculo pendiente y rollback con fechas históricas. La raíz reclasificada con copias
+reabre una dependiente y conserva enlaces indirectos; sin ciclo activo reproducido.
+Ver INT64D_controles_focalizados.md y tests/db/run-int64d-review.mjs.
+No se aplicó migración ni se escribió en testing gestionado durante estos controles.
+Las 100 comprobaciones anteriores siguen siendo evidencia de sus casos originales;
+no cubrían estas regresiones y no acreditan por sí solas la seguridad de la migración.
+
+Actualización INT-64D1: cuatro defectos cerrados con 30 regresiones focalizadas;
+migración corregida aplicada solo a testing, piloto gestionado aprobado.
+Ver INT64D1_informe_consolidado.md para pruebas, dependencias, límites y pendientes.
+El dictamen anterior de NO APTO describe la propuesta antes de estas correcciones.

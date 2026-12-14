@@ -12,6 +12,13 @@ type Cal = {
     last_sync_at: string | null; last_success_at: string | null; last_status: "never" | "ok" | "error" | "held"; last_error: string | null;
     consecutive_failures: number; last_counts: Counts; active_blocks: number; export_url: string | null;
 };
+type ReviewEvent = {
+    id: number; room_code: string; channel: string; start_date: string; end_date: string; state: string;
+    resolution: string; issue: string | null; version: number; linked_reservation_id: number | null; copy_of_event_id: number | null;
+    reservation_candidates: { id: number; code: string; start: string; end: string; exact: boolean; confirmable: boolean }[];
+    event_candidates: { id: number; channel: string; exact: boolean; resolution: string }[];
+    history: { at: string; actor: string | null; action: string }[];
+};
 type Conflict = {
     room_id: number; room_code: string; block_reservation_id: number; block_channel: string; block_start: string; block_end: string;
     other_reservation_id: number; other_code: string; other_status: string; other_source: string | null; other_start: string; other_end: string; kind: string;
@@ -40,19 +47,22 @@ export default function IcalClient() {
     const [rooms, setRooms] = useState<Room[]>([]);
     const [cals, setCals] = useState<Cal[]>([]);
     const [conflicts, setConflicts] = useState<Conflict[]>([]);
+    const [reviews, setReviews] = useState<ReviewEvent[]>([]);
+    const [reviewAvailable, setReviewAvailable] = useState(false);
     const [cron, setCron] = useState<boolean | null>(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState<string | null>(null);
     const [editUrl, setEditUrl] = useState<Record<string, string>>({});
 
     const fetchData = useCallback(async () => {
-        const [a, b] = await Promise.all([fetch("/api/ical/calendars", { cache: "no-store" }), fetch("/api/ical/conflicts", { cache: "no-store" })]);
+        const [a, b, review] = await Promise.all([fetch("/api/ical/calendars", { cache: "no-store" }), fetch("/api/ical/conflicts", { cache: "no-store" }), fetch("/api/ical/review", { cache: "no-store" })]);
         const ja = await a.json().catch(() => null);
         if (!a.ok || !ja?.ok) throw new Error(ja?.error || "No se pudieron leer los calendarios");
         const jb = await b.json().catch(() => null);
-        return { rooms: ja.data.rooms as Room[], cals: ja.data.calendars as Cal[], cron: !!ja.cron_configured, conflicts: (b.ok && jb?.ok ? jb.data : []) as Conflict[] };
+        const jr = await review.json().catch(() => null);
+        return { reviews: (review.ok && jr?.ok && Array.isArray(jr.data) ? jr.data : []) as ReviewEvent[], reviewAvailable: review.ok && jr?.ok === true, rooms: ja.data.rooms as Room[], cals: ja.data.calendars as Cal[], cron: !!ja.cron_configured, conflicts: (b.ok && jb?.ok ? jb.data : []) as Conflict[] };
     }, []);
-    const apply = useCallback((d: Awaited<ReturnType<typeof fetchData>>) => { setRooms(d.rooms); setCals(d.cals); setCron(d.cron); setConflicts(d.conflicts); }, []);
+    const apply = useCallback((d: Awaited<ReturnType<typeof fetchData>>) => { setReviews(d.reviews); setReviewAvailable(d.reviewAvailable); setRooms(d.rooms); setCals(d.cals); setCron(d.cron); setConflicts(d.conflicts); }, []);
     const load = useCallback(async () => {
         try { apply(await fetchData()); } catch (e) { toast.error(errMsg(e, "Error al cargar")); } finally { setLoading(false); }
     }, [fetchData, apply]);
@@ -73,6 +83,18 @@ export default function IcalClient() {
             return j;
         } catch (e) { toast.error(errMsg(e, "No se pudo completar la acción")); await load(); return null; } finally { setBusy(null); }
     }
+
+    const reviewEvent = async (event: ReviewEvent, action: string, targetId?: number) => {
+        const messages: Record<string, string> = {
+            link: "Confirmar que es la misma reserva. Se retirará solo el bloqueo duplicado; la reserva administrativa se conservará.",
+            copy: "Confirmar que es una copia del evento seleccionado. Su ocupación dependerá del origen y no se reexportará.",
+            independent: "Confirmar que es una ocupación independiente, rechazando las coincidencias sugeridas. Podrá exportarse al otro canal.",
+            reopen: "Reabrir la revisión. Se conservará un bloqueo interno y se suspenderá su exportación.",
+            release: "Liberar el bloqueo retenido de este evento desaparecido del feed. La reserva administrativa no se modificará.",
+        };
+        if (!confirm(messages[action])) return;
+        await call(`review-${event.id}`, "/api/ical/review", "POST", { event_id: event.id, action, target_id: targetId ?? null, expected_version: event.version }, "Revisión registrada");
+    };
 
     const create = (room: Room, channel: string) => call(`new-${room.id}-${channel}`, "/api/ical/calendars", "POST", { room_id: room.id, channel }, "Calendario creado (inactivo)");
     const sync = async (c: Cal) => {
@@ -109,7 +131,7 @@ export default function IcalClient() {
                 </div>
                 <div className="flex gap-2">
                     <button onClick={() => void load()} className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50"><RefreshCw size={14} />Actualizar</button>
-                    <button disabled={busy !== null || cals.filter((c) => c.is_active && c.has_import_url).length === 0}
+                    <button disabled={!reviewAvailable || busy !== null || cals.filter((c) => c.is_active && c.has_import_url).length === 0}
                         onClick={async () => { const j = await call("all", "/api/ical/sync", "POST"); if (j) toast.success("Sincronización completa terminada"); }}
                         className="inline-flex items-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-40"><RefreshCw size={14} className={busy === "all" ? "animate-spin" : ""} />Sincronizar todo</button>
                 </div>
@@ -138,6 +160,37 @@ export default function IcalClient() {
                 <p>Si falla una descarga, se conservan las ocupaciones que ya estaban bloqueadas; nunca se liberan por un error de red.</p>
             </div>
 
+            <section aria-labelledby="ical-review-heading" className="rounded-lg border border-slate-300 bg-white p-4 space-y-3">
+                <h2 id="ical-review-heading" className="text-lg font-semibold">Conciliación e incidencias</h2>
+                <p className="text-sm text-slate-600">Las fechas solo sugieren coincidencias. Cada evento nuevo bloquea disponibilidad interna y necesita clasificación antes de exportarse. Esto no acredita que los canales comerciales estén sincronizados.</p>
+                {!reviewAvailable ? <p role="alert" className="text-sm text-amber-800">La revisión todavía no está disponible en este entorno. La sincronización queda suspendida.</p> : reviews.length === 0 ? <p className="text-sm text-slate-500">Sin eventos para revisar.</p> : reviews.map((event) => (
+                    <article key={event.id} className="rounded border border-slate-200 p-3 space-y-2 text-sm">
+                        <p><b>{event.room_code} · {event.channel} · Evento {event.id}</b> · {fmtDay(event.start_date)} → {fmtDay(event.end_date)}</p>
+                        <p>{reviewLabel(event.resolution)} · {event.state === "active" ? "Presente en el feed" : "Ausente del feed"}
+                            {event.linked_reservation_id ? ` · Reserva vinculada ${event.linked_reservation_id}` : ""}
+                            {event.copy_of_event_id ? ` · Copia del evento ${event.copy_of_event_id}` : ""}</p>
+                        {event.issue && <p className="text-amber-800">{issueLabel(event.issue)}</p>}
+                        {event.reservation_candidates.map((candidate) => <div key={candidate.id} className="flex flex-wrap items-center gap-2">
+                            <span>Candidata {candidate.code}: {fmtDay(candidate.start)} → {fmtDay(candidate.end)} ({candidate.exact ? candidate.confirmable ? "coincidencia exacta" : "requiere reserva confirmada o en check-in" : "coincidencia parcial; requiere resolver las fechas"})</span>
+                            {isAdmin && candidate.exact && candidate.confirmable && event.state === "active" && <button disabled={busy !== null} onClick={() => void reviewEvent(event, "link", candidate.id)} className="rounded border px-2 py-1">Confirmar vínculo</button>}
+                        </div>)}
+                        {event.event_candidates.map((candidate) => <div key={candidate.id} className="flex flex-wrap items-center gap-2">
+                            <span>Posible relación con evento {candidate.id} de {candidate.channel}. La coincidencia no demuestra identidad.</span>
+                            {isAdmin && candidate.exact && ["independent", "linked"].includes(candidate.resolution) && event.state === "active" && <button disabled={busy !== null} onClick={() => void reviewEvent(event, "copy", candidate.id)} className="rounded border px-2 py-1">Confirmar copia</button>}
+                        </div>)}
+                        {isAdmin && <div className="flex flex-wrap gap-2">
+                            {event.state === "active" && event.resolution !== "independent" && <button disabled={busy !== null} onClick={() => void reviewEvent(event, "independent")} className="rounded border px-2 py-1">Confirmar independiente / rechazar coincidencias</button>}
+                            {event.resolution !== "pending" && <button disabled={busy !== null} onClick={() => void reviewEvent(event, "reopen")} className="rounded border px-2 py-1">Reabrir revisión</button>}
+                            {event.state === "gone" && event.resolution === "pending" && <button disabled={busy !== null} onClick={() => void reviewEvent(event, "release")} className="rounded border px-2 py-1">Liberar bloqueo retenido</button>}
+                        </div>}
+                        <details><summary className="cursor-pointer">Historial de revisión</summary>
+                            {event.history.length ? <ul className="mt-2 space-y-1">{event.history.map((entry, i) => <li key={i}>{fmt(entry.at)} · {actionLabel(entry.action)} · {entry.actor ? `Usuario ${entry.actor}` : "Control automático"}</li>)}</ul> : <p>Sin decisiones registradas.</p>}
+                        </details>
+                    </article>
+                ))}
+                {!isAdmin && <p className="text-xs text-slate-500">Las decisiones de conciliación requieren un superadministrador.</p>}
+            </section>
+
             <div className="space-y-4">
                 {rooms.map((room) => (
                     <section key={room.id} className="rounded-lg border border-slate-200 bg-white">
@@ -157,7 +210,7 @@ export default function IcalClient() {
                                             <span className="text-xs text-slate-500">Última sincronización: {fmt(c.last_sync_at)}{c.last_success_at && c.last_status === "error" ? ` · último éxito ${fmt(c.last_success_at)}` : ""}</span>
                                             <span className="text-xs text-slate-500">· {c.active_blocks} ocupación(es) importada(s) vigente(s)</span>
                                             <div className="ml-auto flex gap-2">
-                                                <button disabled={busy !== null || !c.is_active || !c.has_import_url} onClick={() => void sync(c)} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40"><RefreshCw size={12} className={busy === `sync-${c.id}` ? "animate-spin" : ""} />Sincronizar</button>
+                                                <button disabled={!reviewAvailable || busy !== null || !c.is_active || !c.has_import_url} onClick={() => void sync(c)} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40"><RefreshCw size={12} className={busy === `sync-${c.id}` ? "animate-spin" : ""} />Sincronizar</button>
                                                 {isAdmin && <button disabled={busy !== null} onClick={() => toggle(c)} className={`rounded px-2 py-1 text-xs ${c.is_active ? "border border-slate-300 hover:bg-slate-50" : "bg-emerald-600 text-white hover:bg-emerald-700"}`}>{c.is_active ? "Desactivar" : "Activar"}</button>}
                                             </div>
                                         </div>
@@ -197,4 +250,14 @@ export default function IcalClient() {
             <p className="text-xs text-slate-500">El calendario exportado solo contiene fechas ocupadas (“No disponible”): nunca nombres, teléfonos, notas ni importes. Las ocupaciones importadas aparecen en rojo como “Bloqueada” en el calendario y reservas.</p>
         </div>
     );
+}
+
+function reviewLabel(value: string): string {
+    return ({ pending: "Pendiente de revisión", independent: "Ocupación independiente", linked: "Conciliado con reserva", copy: "Copia confirmada", released: "Bloqueo liberado" } as Record<string, string>)[value] ?? value;
+}
+function issueLabel(value: string): string {
+    return ({ unreviewed: "Clasificación pendiente; no se exporta.", reservation_changed: "La reserva vinculada cambió. Se conserva la ocupación externa para revisión.", external_cancelled: "El evento externo desapareció; la reserva administrativa se conserva.", copy_origin_gone: "El origen desapareció. La copia confirmada no prolonga su bloqueo.", copy_dates_changed: "Las fechas de la copia difieren del origen; revisar la conexión externa.", copy_changed: "La relación de copia requiere una nueva revisión.", external_missing: "Evento desaparecido sin identidad resuelta: bloqueo retenido hasta revisión.", event_changed: "El evento confirmado cambió de fechas. Conserva su exportación; revisa las nuevas fechas y posibles conflictos.", reopened: "Revisión reabierta." } as Record<string, string>)[value] ?? "Incidencia pendiente de revisión.";
+}
+function actionLabel(value: string): string {
+    return ({ link: "Vínculo confirmado", copy: "Copia confirmada", independent: "Ocupación independiente confirmada", reopen: "Revisión reabierta", release: "Bloqueo liberado", block_restored: "Bloqueo técnico recuperado", feed_changed: "Cambio del evento externo", integrity_review: "Estado de integridad actualizado" } as Record<string, string>)[value] ?? "Acción registrada";
 }

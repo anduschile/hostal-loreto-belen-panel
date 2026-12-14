@@ -2,6 +2,7 @@ import { requirePermission } from "@/lib/auth/server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetchAll";
+import { isReservedSource } from "@/lib/reservations/overlap";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,8 @@ export async function GET(req: Request) {
             .order("id", { ascending: false })
             .range(rFrom, rTo), { label: "guests-log" });
 
-        return NextResponse.json(data);
+        // INT-64C: una ocupación técnica iCal no representa otro huésped, aun si su bloqueo quedó cancelado tras conciliar.
+        return NextResponse.json(data.filter(row => !isReservedSource(row.source)));
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }

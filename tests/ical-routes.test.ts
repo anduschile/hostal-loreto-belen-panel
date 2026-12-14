@@ -13,12 +13,12 @@ let calls: Call[] = [];
 let rpcData: Record<string, any> = {};
 let tables: Record<string, any> = {};
 let writeError: Record<string, any> = {};
-const reset = () => { calls = []; rpcData = {}; tables = {}; writeError = {}; };
+const reset = () => { calls = []; rpcData = { hostal_ical_review_ready: true }; tables = {}; writeError = {}; };
 
 function builder(table: string): any {
     const b: any = {};
     let op: Call["kind"] = "select";
-    for (const m of ["select", "eq", "neq", "lt", "gt", "gte", "in", "not", "or", "order", "limit", "range", "is"]) b[m] = () => b;
+    for (const m of ["select", "eq", "neq", "lt", "gt", "gte", "lte", "in", "not", "or", "order", "limit", "range", "is"]) b[m] = () => b;
     b.update = (payload: any) => { op = "update"; calls.push({ kind: "update", name: table, args: payload }); return b; };
     b.insert = (payload: any) => { op = "insert"; calls.push({ kind: "insert", name: table, args: payload }); return b; };
     b.delete = () => { op = "delete"; calls.push({ kind: "delete", name: table }); return b; };
@@ -362,4 +362,79 @@ test("URL de importación repetida en otra habitación -> 409 (un anuncio por ha
     const txt = await r.text();
     assert.ok(!txt.includes("TOKEN-PRIVADO"));
     assert.ok(!calls.some((c) => c.kind === "update"));
+});
+
+test("INT64C: revisión exige permisos existentes; recepción lee y solo superadmin decide", async () => {
+    ON();
+    const route = await load("ical/review/route.ts");
+    assert.equal((await route.GET()).status, 401);
+    as("housekeeping");
+    assert.equal((await route.GET()).status, 403);
+    assert.equal((await route.POST(req("POST", {}))).status, 403);
+    as("recepcion");
+    rpcData.hostal_ical_review_data = [];
+    assert.equal((await route.GET()).status, 200);
+    assert.equal((await route.POST(req("POST", { event_id: 1, action: "independent", expected_version: 0 }))).status, 403);
+    assert.equal(calls.filter(c => c.name === "hostal_ical_review_event").length, 0);
+});
+
+test("INT64C: decisión estricta, actor de sesión y versión obligatoria", async () => {
+    ON(); as("superadmin");
+    const route = await load("ical/review/route.ts");
+    for (const body of [{ event_id: 1, action: "link", expected_version: 0 }, { event_id: 1, action: "release" }, { event_id: 1, action: "independent", expected_version: 0, p_actor: "otro" }]) {
+        assert.equal((await route.POST(req("POST", body))).status, 400);
+    }
+    const response = await route.POST(req("POST", { event_id: 1, action: "link", target_id: 99, expected_version: 2 }));
+    assert.equal(response.status, 200);
+    const call = calls.find(c => c.name === "hostal_ical_review_event");
+    assert.deepEqual(call?.args, { p_event_id: 1, p_action: "link", p_target_id: 99, p_expected_version: 2, p_actor: state.user!.id });
+});
+
+test("INT64C: revisión apagada o migración ausente falla cerrado; error CAS sin datos privados", async () => {
+    as("superadmin");
+    const route = await load("ical/review/route.ts");
+    assert.equal((await route.GET()).status, 503);
+    assert.equal((await route.POST(req("POST", {}))).status, 503);
+    assert.equal(calls.length, 0);
+    ON();
+    rpcData.hostal_ical_review_data = { data: null, error: { message: "missing function" } };
+    assert.equal((await route.GET()).status, 503);
+    rpcData.hostal_ical_review_event = { data: null, error: { message: "REVISION_DESACTUALIZADA " + SECRET_IMPORT } };
+    const r = await route.POST(req("POST", { event_id: 1, action: "reopen", expected_version: 0 }));
+    assert.equal(r.status, 409);
+    assert.ok(!(await r.text()).includes(SECRET_IMPORT));
+});
+
+test("INT64C: importación suspendida antes de descargar si falta la migración de revisión", async () => {
+    ON(); as("recepcion");
+    rpcData.hostal_ical_review_ready = { data: null, error: { message: "missing" } };
+    const route = await load("ical/calendars/[id]/sync/route.ts");
+    const response = await route.POST(req("POST"), ctx({ id: CAL }));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).outcome.status, "error");
+    assert.ok(!calls.some(c => c.name === "hostal_ical_get_sync_target" || c.name === "hostal_ical_apply_feed"));
+});
+
+test("INT64C: registro de huéspedes excluye bloqueos técnicos incluso después de conciliar", async () => {
+    as("recepcion");
+    tables.hostal_reservations = [
+        { id: 401, source: "ical:booking", status: "blocked" },
+        { id: 402, source: "booking", status: "confirmed" },
+        { id: 403, source: null, status: "confirmed" },
+        { id: 404, source: "  ICAL:airbnb", status: "cancelled" },
+    ];
+    const route = await load("guests-log/route.ts");
+    const response = await route.GET(new Request("https://hostal.example.invalid/api/guests-log?from=2027-01-01&to=2027-02-01"));
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).map((r: { id: number }) => r.id), [402, 403]);
+});
+
+test("INT64C: exportación también falla cerrado si falta la migración", async () => {
+    ON();
+    rpcData.hostal_ical_review_ready = { data: null, error: { message: "missing function" } };
+    rpcData.hostal_ical_export_events = { found: true, active: true, events: [{ id: 7, check_in: "2027-01-01", check_out: "2027-01-03" }] };
+    const exp = await load("public/ical/[token]/route.ts");
+    const r = await exp.GET(req("GET"), ctx({ token: EXPORT_TOKEN }));
+    assert.equal(r.status, 404);
+    assert.ok(!calls.some(c => c.name === "hostal_ical_export_events"));
 });
