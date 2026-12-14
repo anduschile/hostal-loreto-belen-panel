@@ -16,7 +16,11 @@ export async function GET(_req: Request, ctx: { params: Promise<{ token: string 
     const token = String(raw ?? "").replace(/\.ics$/i, "").toLowerCase();
     if (!/^[a-f0-9]{64}$/.test(token)) return notFound();
 
-    const r = await serverDb().rpc("hostal_ical_export_events", { p_token: token });
+    // INT-64C: tampoco exportar con el SQL anterior si aún falta la migración de integridad.
+    const db = serverDb();
+    const ready = await db.rpc("hostal_ical_review_ready");
+    if (ready.error || ready.data !== true) return notFound();
+    const r = await db.rpc("hostal_ical_export_events", { p_token: token });
     const d = r.data as { found?: boolean; active?: boolean; events?: ExportEvent[] } | null;
     if (r.error || !d?.found || !d.active) return notFound();
 

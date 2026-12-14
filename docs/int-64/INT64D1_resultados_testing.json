@@ -1,0 +1,250 @@
+{
+  "pilot": {
+    "checks": 63,
+    "priorCount": 29,
+    "priorHash": "d82bae409b83832a67d01d18f103ba60a1fe52244dd8fdd0d3d261cabc7c1ce6",
+    "fixtureRoom": 264,
+    "pilotEvents": 4,
+    "pilotNights": 13,
+    "success": true
+  },
+  "bookingSix": {
+    "project": "fswcpfscdanufxqlubut",
+    "individual": [
+      {
+        "room": "INT64B-H01",
+        "roomId": 263,
+        "elapsedMs": 1153,
+        "events": 4,
+        "eventNights": 13,
+        "pending": 0,
+        "initialCounts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 4,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        },
+        "parserWarnings": 0,
+        "sourceSelfExport": 0
+      },
+      {
+        "room": "INT64D-H02",
+        "roomId": 266,
+        "elapsedMs": 909,
+        "events": 0,
+        "eventNights": 0,
+        "pending": 0,
+        "initialCounts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        },
+        "parserWarnings": 0,
+        "sourceSelfExport": 0
+      },
+      {
+        "room": "INT64D-H03",
+        "roomId": 269,
+        "elapsedMs": 937,
+        "events": 0,
+        "eventNights": 0,
+        "pending": 0,
+        "initialCounts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        },
+        "parserWarnings": 0,
+        "sourceSelfExport": 0
+      },
+      {
+        "room": "INT64D-H04",
+        "roomId": 268,
+        "elapsedMs": 1239,
+        "events": 2,
+        "eventNights": 7,
+        "pending": 2,
+        "initialCounts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 2,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 2,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        },
+        "parserWarnings": 0,
+        "sourceSelfExport": 0
+      },
+      {
+        "room": "INT64D-H05",
+        "roomId": 267,
+        "elapsedMs": 940,
+        "events": 0,
+        "eventNights": 0,
+        "pending": 0,
+        "initialCounts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        },
+        "parserWarnings": 0,
+        "sourceSelfExport": 0
+      },
+      {
+        "room": "INT64D-H06",
+        "roomId": 265,
+        "elapsedMs": 908,
+        "events": 1,
+        "eventNights": 9,
+        "pending": 1,
+        "initialCounts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 1,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 1,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        },
+        "parserWarnings": 0,
+        "sourceSelfExport": 0
+      }
+    ],
+    "joint": [
+      {
+        "room": "INT64B-H01",
+        "status": "ok",
+        "counts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 4,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        }
+      },
+      {
+        "room": "INT64D-H02",
+        "status": "ok",
+        "counts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        }
+      },
+      {
+        "room": "INT64D-H03",
+        "status": "ok",
+        "counts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        }
+      },
+      {
+        "room": "INT64D-H04",
+        "status": "ok",
+        "counts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 2,
+          "skipped_past": 0,
+          "pending_review": 2,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        }
+      },
+      {
+        "room": "INT64D-H05",
+        "status": "ok",
+        "counts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 0,
+          "skipped_past": 0,
+          "pending_review": 0,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        }
+      },
+      {
+        "room": "INT64D-H06",
+        "status": "ok",
+        "counts": {
+          "revived": 0,
+          "updated": 0,
+          "inserted": 0,
+          "cancelled": 0,
+          "conflicts": 0,
+          "unchanged": 1,
+          "skipped_past": 0,
+          "pending_review": 1,
+          "skipped_manual": 0,
+          "held_empty_feed": false
+        }
+      }
+    ],
+    "success": true,
+    "jointElapsedMs": 5858,
+    "budgetMs": 50000,
+    "freshnessMaxAgeSeconds": 5
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "columns": [
+    {
+      "type": "uuid",
+      "table": "hostal_ical_calendars",
+      "column": "id"
+    },
+    {
+      "type": "bigint",
+      "table": "hostal_ical_calendars",
+      "column": "room_id"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_calendars",
+      "column": "channel"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_calendars",
+      "column": "import_url"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_calendars",
+      "column": "export_token"
+    },
+    {
+      "type": "boolean",
+      "table": "hostal_ical_calendars",
+      "column": "is_active"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_calendars",
+      "column": "last_sync_at"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_calendars",
+      "column": "last_success_at"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_calendars",
+      "column": "last_status"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_calendars",
+      "column": "last_error"
+    },
+    {
+      "type": "integer",
+      "table": "hostal_ical_calendars",
+      "column": "consecutive_failures"
+    },
+    {
+      "type": "integer",
+      "table": "hostal_ical_calendars",
+      "column": "empty_feed_streak"
+    },
+    {
+      "type": "jsonb",
+      "table": "hostal_ical_calendars",
+      "column": "last_counts"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_calendars",
+      "column": "created_at"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_calendars",
+      "column": "updated_at"
+    },
+    {
+      "type": "bigint",
+      "table": "hostal_ical_events",
+      "column": "id"
+    },
+    {
+      "type": "uuid",
+      "table": "hostal_ical_events",
+      "column": "calendar_id"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_events",
+      "column": "uid"
+    },
+    {
+      "type": "date",
+      "table": "hostal_ical_events",
+      "column": "start_date"
+    },
+    {
+      "type": "date",
+      "table": "hostal_ical_events",
+      "column": "end_date"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_events",
+      "column": "state"
+    },
+    {
+      "type": "bigint",
+      "table": "hostal_ical_events",
+      "column": "reservation_id"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_events",
+      "column": "first_seen_at"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_events",
+      "column": "last_seen_at"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_events",
+      "column": "gone_at"
+    },
+    {
+      "type": "bigint",
+      "table": "hostal_ical_sync_log",
+      "column": "id"
+    },
+    {
+      "type": "uuid",
+      "table": "hostal_ical_sync_log",
+      "column": "calendar_id"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_sync_log",
+      "column": "trigger"
+    },
+    {
+      "type": "timestamp with time zone",
+      "table": "hostal_ical_sync_log",
+      "column": "started_at"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_sync_log",
+      "column": "status"
+    },
+    {
+      "type": "jsonb",
+      "table": "hostal_ical_sync_log",
+      "column": "counts"
+    },
+    {
+      "type": "text",
+      "table": "hostal_ical_sync_log",
+      "column": "error"
+    }
+  ],
+  "triggers": [
+    "CREATE TRIGGER hostal_emp_archive_del BEFORE DELETE ON public.hostal_reservations FOR EACH ROW EXECUTE FUNCTION hostal_emp_archive_on_delete_trg()",
+    "CREATE TRIGGER hostal_emp_snapshot_ins AFTER INSERT ON public.hostal_reservations FOR EACH ROW EXECUTE FUNCTION hostal_emp_snapshot_trg()",
+    "CREATE TRIGGER hostal_emp_snapshot_upd AFTER UPDATE OF company_id ON public.hostal_reservations FOR EACH ROW EXECUTE FUNCTION hostal_emp_snapshot_trg()",
+    "CREATE TRIGGER hostal_guard_reservation_overlap BEFORE INSERT OR UPDATE OF room_id, check_in, check_out, status, fulfillment_type, source, hold_expires_at ON public.hostal_reservations FOR EACH ROW EXECUTE FUNCTION hostal_guard_reservation_overlap()",
+    "CREATE TRIGGER hostal_touch_reservation_version BEFORE UPDATE ON public.hostal_reservations FOR EACH ROW EXECUTE FUNCTION hostal_touch_reservation_version()"
+  ],
+  "functions": [
+    {
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "args": "",
+      "name": "hostal_ical_conflicts",
+      "definition": "CREATE OR REPLACE FUNCTION public.hostal_ical_conflicts()\n RETURNS TABLE(room_id bigint, room_code text, block_reservation_id bigint, block_channel text, block_start date, block_end date, other_reservation_id bigint, other_code text, other_status text, other_source text, other_start date, other_end date, kind text)\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\n    with today as (select (now() at time zone 'America/Punta_Arenas')::date as d)\n    select a.room_id, r.code, a.id, substr(a.source, 6), a.check_in, a.check_out,\n           b.id, b.code, b.status, b.source, b.check_in, b.check_out,\n           case when b.source like 'ical:%' then 'ical_vs_ical' else 'ical_vs_reserva' end\n      from public.hostal_reservations a\n      join public.hostal_reservations b on b.room_id = a.room_id and b.id <> a.id\n      join public.hostal_rooms r on r.id = a.room_id\n      cross join today t\n     where a.source like 'ical:%' and a.status = 'blocked' and a.fulfillment_type = 'INTERNAL'\n       and b.fulfillment_type = 'INTERNAL'\n       and b.status not in ('cancelled', 'cancelada', 'rechazada', 'checked_out', 'salida')\n       and not (b.status = 'pending' and b.hold_expires_at is not null and b.hold_expires_at <= now())\n       and (b.source is null or b.source not like 'ical:%' or a.id < b.id)\n       and a.check_in < b.check_out and b.check_in < a.check_out\n       and a.check_out >= t.d and b.check_out >= t.d\n     order by a.check_in, a.id, b.id;\n$function$\n"
+    },
+    {
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "args": "p_check_in date, p_check_out date, p_room_type text, p_adults integer, p_children integer, p_full_name text, p_email text, p_phone text, p_notes text, p_client_ref text, p_hold_hours integer, p_idempotency_key text",
+      "name": "hostal_public_create_request",
+      "definition": "CREATE OR REPLACE FUNCTION public.hostal_public_create_request(p_check_in date, p_check_out date, p_room_type text, p_adults integer, p_children integer, p_full_name text, p_email text, p_phone text, p_notes text, p_client_ref text DEFAULT NULL::text, p_hold_hours integer DEFAULT 48, p_idempotency_key text DEFAULT NULL::text)\n RETURNS TABLE(out_reservation_id bigint, out_code text, out_hold_expires_at timestamp with time zone)\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  v_type  text := lower(trim(coalesce(p_room_type,'')));\n  v_name  text := trim(coalesce(p_full_name,''));\n  v_email text := lower(trim(coalesce(p_email,'')));\n  v_phone text := nullif(trim(coalesce(p_phone,'')),'');\n  v_notes text := nullif(trim(coalesce(p_notes,'')),'');\n  v_room  public.hostal_rooms%rowtype;\n  v_guest_id bigint;\n  v_code text;\n  v_id bigint;\n  v_hold timestamptz;\n  v_idem text := nullif(trim(coalesce(p_idempotency_key,'')),'');\nbegin\n  if p_check_in is null or p_check_out is null or p_check_out <= p_check_in\n     or p_check_in < (now() at time zone 'America/Santiago')::date then\n    raise exception 'FECHAS_INVALIDAS';\n  end if;\n  if p_check_out - p_check_in > 30 then raise exception 'ESTADIA_MUY_LARGA'; end if;\n  if v_type not in ('matrimonial','doble','triple','cuadruple') then raise exception 'TIPO_INVALIDO'; end if;\n  if p_adults is null or p_adults < 1 or p_adults > 6\n     or p_children is null or p_children < 0 or p_children > 6 then\n    raise exception 'DATOS_INVALIDOS';\n  end if;\n  if length(v_name) < 3 or length(v_name) > 120\n     or length(v_email) > 160 or v_email !~ '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'\n     or length(coalesce(v_phone,'')) > 30\n     or length(coalesce(v_notes,'')) > 500\n     or length(coalesce(p_client_ref,'')) > 64\n     or length(coalesce(v_idem,'')) > 64\n     or coalesce(p_hold_hours,48) not between 1 and 168 then\n    raise exception 'DATOS_INVALIDOS';\n  end if;\n  perform pg_advisory_xact_lock(hashtext('hostal_public_booking'));\n  if v_idem is not null then\n    select r.id, r.code, r.hold_expires_at\n      into v_id, v_code, v_hold\n    from public.hostal_reservations r\n    where r.source_idempotency_key = v_idem;\n    if found then\n      return query select v_id, v_code, v_hold;\n      return;\n    end if;\n  end if;\n  if p_client_ref is not null and (\n       select count(*) from public.hostal_reservations\n       where source = 'web' and source_reference = p_client_ref\n         and created_at > now() - interval '1 hour') >= 5 then\n    raise exception 'DEMASIADAS_SOLICITUDES';\n  end if;\n  if (select count(*) from public.hostal_reservations r\n        join public.hostal_guests g on g.id = r.guest_id\n       where r.source = 'web' and lower(trim(g.email)) = v_email\n         and r.created_at > now() - interval '24 hours') >= 3 then\n    raise exception 'DEMASIADAS_SOLICITUDES';\n  end if;\n  if (select count(*) from public.hostal_reservations\n       where source = 'web' and status = 'pending' and hold_expires_at > now()) >= 15 then\n    raise exception 'DEMASIADAS_SOLICITUDES';\n  end if;\n  select f.* into v_room\n  from public.hostal_free_rooms(p_check_in, p_check_out) f\n  where lower(f.room_type) = v_type\n    and (f.capacity_adults + f.capacity_children) >= (p_adults + p_children)\n  order by (f.capacity_adults + f.capacity_children), f.sort_order, f.id\n  limit 1;\n  if not found then raise exception 'NO_DISPONIBLE'; end if;\n  select g.id into v_guest_id\n  from public.hostal_guests g\n  where g.is_active and lower(trim(g.email)) = v_email\n    and lower(trim(g.full_name)) = lower(v_name)\n  order by g.id limit 1;\n  if v_guest_id is null then\n    insert into public.hostal_guests (full_name, email, phone, is_active)\n    values (v_name, v_email, v_phone, true)\n    returning id into v_guest_id;\n  end if;\n  v_code := 'W' || to_char(now() at time zone 'America/Santiago','YYYYMMDDHH24MISS')\n            || lpad((floor(random()*1000))::int::text, 3, '0');\n  v_hold := now() + make_interval(hours => coalesce(p_hold_hours,48));\n  insert into public.hostal_reservations\n    (code, status, source, source_reference, channel_note, check_in, check_out, nights,\n     adults, children, room_id, guest_id, total_price, notes, hold_expires_at, source_idempotency_key)\n  values\n    (v_code, 'pending', 'web', p_client_ref, 'Solicitud web pendiente de confirmación',\n     p_check_in, p_check_out, p_check_out - p_check_in,\n     p_adults, p_children, v_room.id, v_guest_id, 0, v_notes, v_hold, v_idem)\n  returning id into v_id;\n  return query select v_id, v_code, v_hold;\nend $function$\n"
+    },
+    {
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "args": "p_calendar_id uuid, p_error text, p_trigger text",
+      "name": "hostal_ical_record_failure",
+      "definition": "CREATE OR REPLACE FUNCTION public.hostal_ical_record_failure(p_calendar_id uuid, p_error text, p_trigger text DEFAULT 'manual'::text)\n RETURNS void\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\ndeclare v_msg text := left(coalesce(nullif(btrim(p_error), ''), 'error desconocido'), 500);\nbegin\n    update public.hostal_ical_calendars\n       set last_sync_at = now(), last_status = 'error', last_error = v_msg,\n           consecutive_failures = consecutive_failures + 1, updated_at = now()\n     where id = p_calendar_id;\n    if not found then raise exception 'CALENDARIO_INEXISTENTE'; end if;\n    insert into public.hostal_ical_sync_log (calendar_id, trigger, status, error)\n    values (p_calendar_id, case when p_trigger = 'cron' then 'cron' else 'manual' end, 'error', v_msg);\nend $function$\n"
+    },
+    {
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "args": "p_calendar_id uuid",
+      "name": "hostal_ical_get_sync_target",
+      "definition": "CREATE OR REPLACE FUNCTION public.hostal_ical_get_sync_target(p_calendar_id uuid)\n RETURNS TABLE(id uuid, channel text, import_url text, is_active boolean, last_sync_at timestamp with time zone)\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\n    select c.id, c.channel, c.import_url, c.is_active, c.last_sync_at from public.hostal_ical_calendars c where c.id = p_calendar_id;\n$function$\n"
+    },
+    {
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "args": "p_token text",
+      "name": "hostal_ical_export_events",
+      "definition": "CREATE OR REPLACE FUNCTION public.hostal_ical_export_events(p_token text)\n RETURNS jsonb\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\ndeclare cal public.hostal_ical_calendars%rowtype; v_today date := (now() at time zone 'America/Punta_Arenas')::date; v_events jsonb;\nbegin\n    if p_token is null or p_token !~ '^[a-f0-9]{64}$' then return jsonb_build_object('found', false); end if;\n    select * into cal from public.hostal_ical_calendars where export_token = p_token;\n    if not found then return jsonb_build_object('found', false); end if;\n    if not cal.is_active then return jsonb_build_object('found', true, 'active', false, 'events', '[]'::jsonb); end if;\n    select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'check_in', x.check_in, 'check_out', x.check_out) order by x.check_in, x.id), '[]'::jsonb)\n      into v_events\n      from public.hostal_reservations x\n     where x.room_id = cal.room_id and x.fulfillment_type = 'INTERNAL'\n       and x.status not in ('cancelled', 'cancelada', 'rechazada', 'checked_out', 'salida')\n       and not (x.status = 'pending' and x.hold_expires_at is not null and x.hold_expires_at <= now())\n       and x.check_out >= v_today and x.check_out > x.check_in\n       and coalesce(x.source, '') <> 'ical:' || cal.channel;\n    return jsonb_build_object('found', true, 'active', true, 'room_id', cal.room_id, 'channel', cal.channel, 'events', v_events);\nend $function$\n"
+    },
+    {
+      "acl": "{postgres=X/postgres,service_role=X/postgres}",
+      "args": "p_calendar_id uuid, p_events jsonb, p_trigger text",
+      "name": "hostal_ical_apply_feed",
+      "definition": "CREATE OR REPLACE FUNCTION public.hostal_ical_apply_feed(p_calendar_id uuid, p_events jsonb, p_trigger text DEFAULT 'manual'::text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\r\ndeclare\r\n    cal public.hostal_ical_calendars%rowtype;\r\n    v_today date := (now() at time zone 'America/Punta_Arenas')::date;\r\n    v_trig text := case when p_trigger = 'cron' then 'cron' else 'manual' end;\r\n    ev record; led public.hostal_ical_events%rowtype; res public.hostal_reservations%rowtype; orphan record;\r\n    v_ins int := 0; v_upd int := 0; v_same int := 0; v_canc int := 0; v_rev int := 0; v_manual int := 0; v_past int := 0;\r\n    v_future_active int; v_held boolean := false; v_conflicts int; v_res_id bigint; v_counts jsonb;\r\n    v_label text;\r\nbegin\r\n    -- LB-37B: ORDEN DE BLOQUEO coherente con la edición y el traslado manual (fila de reserva -> candado). Antes: candado -> fila, y una edición\r\n    -- manual de una reserva importada (fila tomada, trigger esperando el candado) contra esta importación (candado tomado, esperando la fila) se interbloqueaban.\r\n    perform 1 from (select r.id from public.hostal_reservations r\r\n                     where r.id in (select e.reservation_id from public.hostal_ical_events e where e.calendar_id = p_calendar_id and e.reservation_id is not null)\r\n                     order by r.id for update of r) s;\r\n    -- Serializa con la solicitud pública de reserva (mismo candado) y con otra sincronización de la misma habitación.\r\n    perform pg_advisory_xact_lock(hashtext('hostal_public_booking'));\r\n    -- LB-37B: SOLO este mecanismo interno puede crear/modificar filas con origen de canal (ical:/channel:). Vale solo para esta transacción.\r\n    perform set_config('hostal.ical_import', 'on', true);\r\n    -- LB-37B: con el candado ya tomado, solo quedan esperas por FILAS. Si una edición manual retiene una fila que esta importación necesita (caso residual:\r\n    -- fila creada por otra importación del mismo calendario justo antes), la importación falla limpiamente a los 500 ms (55P03, se reintenta en el siguiente ciclo)\r\n    -- en vez de dejar que PostgreSQL elija víctima tras 1 s: así la persona que edita nunca pierde su operación. No afecta la espera del candado (ya obtenido).\r\n    perform set_config('lock_timeout', '500ms', true);\r\n    select * into cal from public.hostal_ical_calendars where id = p_calendar_id for update;\r\n    if not found then raise exception 'CALENDARIO_INEXISTENTE'; end if;\r\n    if not cal.is_active then raise exception 'CALENDARIO_INACTIVO'; end if;\r\n    if p_events is null or jsonb_typeof(p_events) <> 'array' then raise exception 'EVENTOS_INVALIDOS: se esperaba un arreglo'; end if;\r\n\r\n    -- Validación estricta del feed completo ANTES de escribir nada.\r\n    for ev in select e.uid, e.start_date, e.end_date from jsonb_to_recordset(p_events) as e(uid text, start_date date, end_date date) loop\r\n        if ev.uid is null or btrim(ev.uid) = '' or char_length(ev.uid) > 512 then raise exception 'EVENTOS_INVALIDOS: uid vacío o demasiado largo'; end if;\r\n        if ev.start_date is null or ev.end_date is null or ev.end_date <= ev.start_date then raise exception 'EVENTOS_INVALIDOS: fechas inválidas (uid %)', left(ev.uid, 60); end if;\r\n    end loop;\r\n    if (select count(*) <> count(distinct e.uid) from jsonb_to_recordset(p_events) as e(uid text)) then\r\n        raise exception 'EVENTOS_INVALIDOS: uid duplicado en el feed';\r\n    end if;\r\n\r\n    v_label := case cal.channel when 'booking' then 'Booking.com' else 'Airbnb' end;\r\n\r\n    -- Protección contra feed vacío: sin eventos pero con bloqueos futuros vigentes -> no se cancela nada (hasta 3 vacíos seguidos).\r\n    select count(*) into v_future_active from public.hostal_ical_events x\r\n     where x.calendar_id = cal.id and x.state = 'active' and x.end_date >= v_today;\r\n    if jsonb_array_length(p_events) = 0 and v_future_active > 0 and cal.empty_feed_streak + 1 < 3 then\r\n        v_held := true;\r\n        v_counts := jsonb_build_object('inserted', 0, 'updated', 0, 'unchanged', 0, 'cancelled', 0, 'revived', 0, 'skipped_manual', 0,\r\n                                       'skipped_past', 0, 'held_empty_feed', true, 'conflicts', 0);\r\n        update public.hostal_ical_calendars set last_sync_at = now(), last_status = 'held', consecutive_failures = 0,\r\n               empty_feed_streak = cal.empty_feed_streak + 1, last_counts = v_counts, updated_at = now(),\r\n               last_error = 'Feed vacío con ' || v_future_active || ' bloqueo(s) vigente(s): no se canceló nada (se confirmará si se repite)'\r\n         where id = cal.id;\r\n        insert into public.hostal_ical_sync_log (calendar_id, trigger, status, counts, error)\r\n        values (cal.id, v_trig, 'held', v_counts, 'feed vacío retenido');\r\n        perform set_config('hostal.ical_import', 'off', true);\r\n        return v_counts;\r\n    end if;\r\n\r\n    -- Altas, cambios y reapariciones.\r\n    for ev in select e.uid, e.start_date, e.end_date from jsonb_to_recordset(p_events) as e(uid text, start_date date, end_date date) loop\r\n        if ev.end_date < v_today then v_past := v_past + 1; continue; end if;   -- historia: no se importa\r\n        select * into led from public.hostal_ical_events where calendar_id = cal.id and uid = ev.uid;\r\n        if not found then\r\n            insert into public.hostal_reservations (code, status, source, channel_note, check_in, check_out, nights, adults, children, room_id, total_price, fulfillment_type)\r\n            values ('IC' || upper(substr(md5(cal.id::text || ':' || ev.uid), 1, 12)), 'blocked', 'ical:' || cal.channel,\r\n                    'Bloqueo importado de ' || v_label || ' (iCal)', ev.start_date, ev.end_date, ev.end_date - ev.start_date, 1, 0, cal.room_id, 0, 'INTERNAL')\r\n            returning id into v_res_id;\r\n            insert into public.hostal_ical_events (calendar_id, uid, start_date, end_date, reservation_id) values (cal.id, ev.uid, ev.start_date, ev.end_date, v_res_id);\r\n            v_ins := v_ins + 1;\r\n        else\r\n            select * into res from public.hostal_reservations where id = led.reservation_id;\r\n            if led.state = 'gone' then\r\n                -- reaparece en el feed\r\n                if found and res.status = 'cancelled' then\r\n                    update public.hostal_reservations set status = 'blocked', check_in = ev.start_date, check_out = ev.end_date,\r\n                           nights = ev.end_date - ev.start_date, updated_at = now() where id = res.id;\r\n                    v_rev := v_rev + 1;\r\n                elsif not found then\r\n                    insert into public.hostal_reservations (code, status, source, channel_note, check_in, check_out, nights, adults, children, room_id, total_price, fulfillment_type)\r\n                    values ('IC' || upper(substr(md5(cal.id::text || ':' || ev.uid), 1, 12)), 'blocked', 'ical:' || cal.channel,\r\n                            'Bloqueo importado de ' || v_label || ' (iCal)', ev.start_date, ev.end_date, ev.end_date - ev.start_date, 1, 0, cal.room_id, 0, 'INTERNAL')\r\n                    returning id into v_res_id;\r\n                    update public.hostal_ical_events set reservation_id = v_res_id where id = led.id;\r\n                    v_rev := v_rev + 1;\r\n                else\r\n                    v_manual := v_manual + 1;   -- la reserva fue modificada por el personal: no se pisa\r\n                end if;\r\n                update public.hostal_ical_events set state = 'active', gone_at = null, start_date = ev.start_date, end_date = ev.end_date, last_seen_at = now() where id = led.id;\r\n            elsif led.start_date <> ev.start_date or led.end_date <> ev.end_date then\r\n                if found and res.status = 'blocked' then\r\n                    update public.hostal_reservations set check_in = ev.start_date, check_out = ev.end_date, nights = ev.end_date - ev.start_date, updated_at = now() where id = res.id;\r\n                elsif found then\r\n                    v_manual := v_manual + 1;\r\n                end if;\r\n                update public.hostal_ical_events set start_date = ev.start_date, end_date = ev.end_date, last_seen_at = now() where id = led.id;\r\n                v_upd := v_upd + 1;\r\n            else\r\n                update public.hostal_ical_events set last_seen_at = now() where id = led.id;\r\n                v_same := v_same + 1;\r\n            end if;\r\n        end if;\r\n    end loop;\r\n\r\n    -- Cancelaciones: eventos vigentes (futuros) del libro que ya no están en el feed.\r\n    for orphan in\r\n        select x.id, x.reservation_id from public.hostal_ical_events x\r\n         where x.calendar_id = cal.id and x.state = 'active' and x.end_date >= v_today\r\n           and not exists (select 1 from jsonb_to_recordset(p_events) as e(uid text) where e.uid = x.uid)\r\n    loop\r\n        update public.hostal_ical_events set state = 'gone', gone_at = now() where id = orphan.id;\r\n        update public.hostal_reservations set status = 'cancelled', updated_at = now() where id = orphan.reservation_id and status = 'blocked';\r\n        if found then v_canc := v_canc + 1; end if;\r\n    end loop;\r\n\r\n    select count(*) into v_conflicts from public.hostal_ical_conflicts() c where c.room_id = cal.room_id;\r\n    v_counts := jsonb_build_object('inserted', v_ins, 'updated', v_upd, 'unchanged', v_same, 'cancelled', v_canc, 'revived', v_rev,\r\n                                   'skipped_manual', v_manual, 'skipped_past', v_past, 'held_empty_feed', false, 'conflicts', v_conflicts);\r\n    update public.hostal_ical_calendars\r\n       set last_sync_at = now(), last_success_at = now(), last_status = 'ok', last_error = null, consecutive_failures = 0,\r\n           empty_feed_streak = case when jsonb_array_length(p_events) = 0 then cal.empty_feed_streak + 1 else 0 end,\r\n           last_counts = v_counts, updated_at = now()\r\n     where id = cal.id;\r\n    insert into public.hostal_ical_sync_log (calendar_id, trigger, status, counts) values (cal.id, v_trig, 'ok', v_counts);\r\n    perform set_config('hostal.ical_import', 'off', true);\r\n    return v_counts;\r\nend $function$\n"
+    }
+  ],
+  "pilot_rows": 4,
+  "reservations": 29,
+  "cron_extensions": 0,
+  "active_calendars": 0,
+  "prior_fingerprint": "097b6bb1f82a8d1a635c8010c7d09380"
+}

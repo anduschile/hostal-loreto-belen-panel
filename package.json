@@ -13,7 +13,8 @@
     "test:db-lb37": "node tests/db/run-lb37.mjs",
     "test:db-lb37a": "node tests/db/run-lb37a.mjs",
     "test:db-lb37b": "node tests/db/run-lb37b.mjs",
-    "test:db-panel55": "node tests/db/run-panel55.mjs"
+    "test:db-panel55": "node tests/db/run-panel55.mjs",
+    "test:db-int64c": "node --import tsx tests/db/run-int64c.mjs"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.3.1",

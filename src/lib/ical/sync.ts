@@ -10,7 +10,7 @@ export type Trigger = "manual" | "cron";
 
 export type SyncCounts = {
     inserted: number; updated: number; unchanged: number; cancelled: number; revived: number;
-    skipped_manual: number; skipped_past: number; held_empty_feed: boolean; conflicts: number;
+    skipped_manual: number; skipped_past: number; held_empty_feed: boolean; conflicts: number; pending_review?: number;
 };
 export type SyncOutcome = {
     calendar_id: string;
@@ -41,6 +41,10 @@ export async function syncCalendar(db: Db, calendarId: string, opts: SyncOptions
     const trigger = opts.trigger ?? "manual";
     const base = { calendar_id: calendarId };
     if (!icalEnabled(opts.env)) return { ...base, status: "skipped", error: "La sincronización iCal no está activa en este entorno" };
+
+    // INT-64C: evita importar con el código nuevo sobre una base aún sin la protección de revisión.
+    const ready = await db.rpc("hostal_ical_review_ready");
+    if (ready.error || ready.data !== true) return { ...base, status: "error", error: "La revisión iCal todavía no está disponible en este entorno" };
 
     const t = await db.rpc("hostal_ical_get_sync_target", { p_calendar_id: calendarId });
     if (t.error) return { ...base, status: "error", error: "No se pudo leer el calendario" };

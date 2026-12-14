@@ -183,6 +183,8 @@ const EXPECT: Record<string, string> = {
     "POST ical/calendars/[id]/sync": "ical:sync",
     "POST ical/sync": "ical:sync",
     "GET ical/conflicts": "ical:read",
+    "GET ical/review": "ical:read",
+    "POST ical/review": "ical:admin",
     "POST reservations/[id]/send-confirmation": "reservations:send",
     "POST reservations/[id]/send-voucher": "reservations:send",
     "PATCH reservations/[id]/status": "reservations:write",
