@@ -1,34 +1,73 @@
-# LB-35 — Sincronización periódica de calendarios iCal (Booking/Airbnb). Alternativa gratuita a Vercel Cron (el plan Hobby solo permite 1 vez al día).
-# Inerte hasta definir los secretos del repositorio ICAL_CRON_URL e ICAL_CRON_TOKEN (Settings → Secrets and variables → Actions).
-# Sin ellos el trabajo termina en verde sin hacer nada. Si el endpoint falla, el trabajo falla y GitHub avisa por correo.
-# Las programaciones de GitHub solo corren en la rama por defecto y pueden retrasarse varios minutos; no es un reloj exacto.
+# INT-64E6C B: publishing or configuring secrets alone NEVER enables production.
 name: ical-sync
 on:
   schedule:
-    - cron: "*/30 * * * *"
-  workflow_dispatch: {}
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'inspect is inert; sync requires all arming gates'
+        type: choice
+        options: [inspect, sync]
+        default: inspect
 permissions: {}
 concurrency:
-  group: ical-sync
+  group: ical-sync-h01
   cancel-in-progress: false
+env:
+  ICAL_AUTOMATION_MODE: ${{ vars.ICAL_AUTOMATION_MODE }}
+  ICAL_AUTOMATION_APPROVED_SHA: ${{ vars.ICAL_AUTOMATION_APPROVED_SHA }}
+  ICAL_AUTOMATION_ARMED_AT: ${{ vars.ICAL_AUTOMATION_ARMED_AT }}
+  ICAL_OPERATION: ${{ inputs.operation }}
 jobs:
-  sync:
-    runs-on: ubuntu-latest
+  guard:
+    name: ICAL_GUARD_H01
+    if: github.repository == 'anduschile/hostal-loreto-belen-panel' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
-    env:
-      ICAL_CRON_URL: ${{ secrets.ICAL_CRON_URL }}
-      ICAL_CRON_TOKEN: ${{ secrets.ICAL_CRON_TOKEN }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      state: ${{ steps.gate.outputs.state }}
     steps:
-      - name: Sincronizar calendarios
-        run: |
-          if [ -z "$ICAL_CRON_URL" ] || [ -z "$ICAL_CRON_TOKEN" ]; then
-            echo "Sincronización iCal no configurada (faltan secretos): no se hace nada."
-            exit 0
-          fi
-          echo "::add-mask::$ICAL_CRON_TOKEN"
-          code=$(curl -sS --max-time 90 -o resp.json -w '%{http_code}' -X POST -H "Authorization: Bearer $ICAL_CRON_TOKEN" "$ICAL_CRON_URL") || { echo "Fallo de red"; exit 1; }
-          echo "HTTP $code"
-          # Solo cifras: la respuesta no contiene URLs, pero tampoco se vuelca entera.
-          jq -c '{ok, synced, estados: ([.results[]?.status] | group_by(.) | map({(.[0]): length}) | add)}' resp.json || true
-          [ "$code" = "200" ] || exit 1
-          jq -e '.ok == true' resp.json > /dev/null || { echo "Al menos un calendario falló"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout v7, reviewed immutable revision
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: scripts/ical-automation.mjs
+          sparse-checkout-cone-mode: false
+          ref: ${{ github.sha }}
+      - id: gate
+        name: ICAL_CONTROL_H01
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: node scripts/ical-automation.mjs guard
+  invoke:
+    name: ICAL_SYNC_H01
+    needs: guard
+    if: needs.guard.outputs.state == 'ready' && github.repository == 'anduschile/hostal-loreto-belen-panel' && github.ref == 'refs/heads/master'
+    environment: ical-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout v7, reviewed immutable revision
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: scripts/ical-automation.mjs
+          sparse-checkout-cone-mode: false
+          ref: ${{ github.sha }}
+      - id: execute
+        name: ICAL_PRODUCTION_ATTEMPT_H01_V1
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+          ICAL_CRON_URL: ${{ secrets.ICAL_CRON_URL }}
+          ICAL_CRON_TOKEN: ${{ secrets.ICAL_CRON_TOKEN }}
+        run: node scripts/ical-automation.mjs sync
+      - name: ICAL_EFFECTIVE_H01_V1
+        if: steps.execute.outputs.state == 'effective' && steps.execute.outputs.effective == 'true'
+        run: echo 'Sincronización efectiva H01 validada; sin contenido privado.'
