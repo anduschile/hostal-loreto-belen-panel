@@ -32,7 +32,8 @@ function historyRun(extra = {}) {
 }
 function invocationJob(extra = {}) {
   return { name: POLICY.invocationJob, status: 'completed', conclusion: 'success',
-    steps: [{ name: POLICY.effectiveStep, conclusion: 'success', completed_at: iso(NOW - 8 * 60_000) }], ...extra };
+    steps: [{ name: POLICY.attemptStep, conclusion: 'success' },
+      { name: POLICY.effectiveStep, conclusion: 'success', completed_at: iso(NOW - 8 * 60_000) }], ...extra };
 }
 function fixture(options = {}) {
   const state = { api: [], post: [], workflowReads: 0 };
@@ -230,19 +231,20 @@ test('watchdog nunca requiere ni recibe secretos productivos; acepta marca efect
   const r = await f.run(); assert.equal(r.state, 'healthy'); assert.equal(r.effective, false);
   assert.equal(f.state.post.length, 0); assert.equal(r.successRun, 99);
 });
-test('run verde sin marca efectiva NO reinicia el reloj del watchdog', async () => {
+test('run verde ambiguo sin marca efectiva abre circuito del watchdog', async () => {
   const f = fixture({ kind: 'watchdog', env: { ICAL_AUTOMATION_ARMED_AT: iso(NOW - 3 * 3_600_000) },
     history: { total_count: 2, workflow_runs: [historyRun(), historyRun({ id: 98, created_at: iso(NOW - 2 * 3_600_000) })] },
     jobsByRun: { 99: { total_count: 1, jobs: [invocationJob({ steps: [] })] },
-      98: { total_count: 1, jobs: [invocationJob({ steps: [{ name: POLICY.effectiveStep, conclusion: 'success', completed_at: iso(NOW - 90 * 60_000) }] })] } } });
-  assert.equal((await f.run()).reason, 'effective-success-stale'); assert.equal(f.state.post.length, 0);
+      98: { total_count: 1, jobs: [invocationJob({ steps: [{ name: POLICY.attemptStep, conclusion: 'success' },
+        { name: POLICY.effectiveStep, conclusion: 'success', completed_at: iso(NOW - 90 * 60_000) }] })] } } });
+  assert.equal((await f.run()).reason, 'circuit-open-previous-invocation'); assert.equal(f.state.post.length, 0);
 });
 test('run retrasado/en progreso no genera éxito nuevo ni oculta el último éxito vencido', async () => {
   for (const stale of [false, true]) {
     const f = fixture({ kind: 'watchdog', env: { ICAL_AUTOMATION_ARMED_AT: iso(NOW - 3 * 3_600_000) },
       history: { total_count: 2, workflow_runs: [historyRun({ status: 'in_progress' }),
         historyRun({ id: 98, created_at: iso(NOW - 2 * 3_600_000) })] },
-      jobs: { total_count: 1, jobs: [invocationJob({ steps: [{ name: POLICY.effectiveStep,
+      jobs: { total_count: 1, jobs: [invocationJob({ steps: [{ name: POLICY.attemptStep, conclusion: 'success' }, { name: POLICY.effectiveStep,
         conclusion: 'success', completed_at: iso(NOW - (stale ? 90 : 15) * 60_000) }] })] } });
     const r = await f.run();
     assert.equal(stale ? r.reason : r.state, stale ? 'effective-success-stale' : 'healthy');
@@ -321,4 +323,153 @@ test('contrato YAML: permisos de lectura, secretos solo en invoke, marker condic
   assert.match(sync.jobs.invoke.if, /needs\.guard\.outputs\.state == 'ready'/);
   const marker = sync.jobs.invoke.steps.find(x => x.name === POLICY.effectiveStep);
   assert.match(marker.if, /outputs\.effective == 'true'/);
+});
+
+// B1-fix: only the two reviewed defects and their immediate regressions.
+const noPostJob = () => invocationJob({ steps: [
+  { name: POLICY.attemptStep, conclusion: 'success' },
+  { name: POLICY.effectiveStep, conclusion: 'skipped' },
+  { name: POLICY.noPostStep, conclusion: 'success' },
+] });
+test('B1-fix orden temporal e IDs: cola posterior no bloquea; anterior sí', async t => {
+  const current = NOW - 60_000;
+  const cases = [
+    [101, current + 1, 'queued', null], [101, current, 'queued', null],
+    [99, current + 1, 'queued', null], // Date precedes ID as ordering key.
+    [101, current - 1, 'queued', 'previous-run-still-pending'],
+    [99, current, 'queued', 'previous-run-still-pending'],
+    [99, current - 1, 'in_progress', 'previous-run-still-pending'],
+    [101, current + 1, 'in_progress', 'concurrent-run-still-pending'],
+    [101, current, 'in_progress', 'concurrent-run-still-pending'],
+  ];
+  for (const kind of ['guard', 'sync']) for (const [id, created, status, reason] of cases) {
+    await t.test(`${kind}: ${id}/${created}/${status}`, async () => {
+      const f = fixture({ kind, env: { ICAL_AUTOMATION_MODE: 'canary' },
+        history: { total_count: 1, workflow_runs: [historyRun({ id, created_at: iso(created), status, conclusion: null })] } });
+      const r = await f.run();
+      assert.equal(reason ? r.reason : r.state, reason || (kind === 'guard' ? 'ready' : 'effective'));
+      assert.equal(f.state.post.length, !reason && kind === 'sync' ? 1 : 0);
+    });
+  }
+});
+test('B1-fix canary acreditado se conserva con cola posterior, en guard y executor', async () => {
+  for (const kind of ['guard', 'sync', 'watchdog']) {
+    const f = fixture({ kind, env: { ICAL_AUTOMATION_MODE: 'canary' },
+      history: { total_count: 2, workflow_runs: [historyRun({ id: 101, created_at: iso(NOW - 30_000), status: 'queued', conclusion: null }), historyRun()] } });
+    const r = await f.run(); assert.equal(r.state, 'canary-complete'); assert.equal(r.noPost, true);
+    assert.equal(f.state.post.length, 0);
+  }
+});
+test('B1-fix ejecución posterior completada no se ignora: éxito e incidente', async t => {
+  for (const incident of [false, true]) await t.test(String(incident), async () => {
+    const f = fixture({ kind: 'sync', env: { ICAL_AUTOMATION_MODE: 'canary' },
+      history: { total_count: 1, workflow_runs: [historyRun({ id: 101, created_at: iso(NOW - 30_000), conclusion: incident ? 'failure' : 'success' })] },
+      jobs: { total_count: 1, jobs: [invocationJob({ steps: incident ? [] : [
+        { name: POLICY.attemptStep, conclusion: 'success' },
+        { name: POLICY.effectiveStep, conclusion: 'success', completed_at: iso(NOW - 10_000) },
+      ] })] } });
+    const r = await f.run(); assert.equal(incident ? r.reason : r.state, incident ? 'circuit-open-previous-invocation' : 'canary-complete');
+    assert.equal(f.state.post.length, 0);
+  });
+});
+test('B1-fix un éxito no oculta un incidente más antiguo del mismo armado', async () => {
+  const f = fixture({ kind: 'sync', env: { ICAL_AUTOMATION_MODE: 'canary' },
+    history: { total_count: 2, workflow_runs: [historyRun(), historyRun({ id: 98, created_at: iso(NOW - 900_000), conclusion: 'failure' })] },
+    jobsByRun: { 98: { total_count: 1, jobs: [invocationJob({ conclusion: 'failure', steps: [] })] } } });
+  assert.equal((await f.run()).reason, 'circuit-open-previous-invocation'); assert.equal(f.state.post.length, 0);
+});
+test('B1-fix verde sin marca ni no-POST acreditado bloquea, también antes de otra marca válida', async t => {
+  for (const kind of ['guard', 'sync', 'watchdog']) for (const mode of ['canary', 'enabled']) {
+    await t.test(`${kind}/${mode}`, async () => {
+      const f = fixture({ kind, env: { ICAL_AUTOMATION_MODE: mode },
+        history: { total_count: 2, workflow_runs: [historyRun(), historyRun({ id: 98, created_at: iso(NOW - 900_000) })] },
+        jobsByRun: { 99: { total_count: 1, jobs: [invocationJob({ steps: [{ name: POLICY.attemptStep, conclusion: 'success' }] })] } } });
+      assert.equal((await f.run()).reason, 'circuit-open-previous-invocation'); assert.equal(f.state.post.length, 0);
+    });
+  }
+});
+test('B1-fix no invocación demostrada: job ausente, omitido, executor omitido o marca explícita', async t => {
+  const cases = [
+    { total_count: 0, jobs: [] },
+    { total_count: 1, jobs: [invocationJob({ conclusion: 'skipped', steps: [] })] },
+    { total_count: 1, jobs: [invocationJob({ conclusion: 'failure', steps: [{ name: POLICY.attemptStep, conclusion: 'skipped' }] })] },
+    { total_count: 1, jobs: [noPostJob()] },
+  ];
+  for (const [i, jobs] of cases.entries()) await t.test(String(i), async () => {
+    const f = fixture({ kind: 'sync', env: { ICAL_AUTOMATION_MODE: 'canary' }, history: { total_count: 1, workflow_runs: [historyRun()] }, jobs });
+    assert.equal((await f.run()).state, 'effective'); assert.equal(f.state.post.length, 1);
+  });
+});
+test('B1-fix evidencia ambigua o contradictoria no autoriza POST', async t => {
+  const attempt = { name: POLICY.attemptStep, conclusion: 'success' };
+  const effective = { name: POLICY.effectiveStep, conclusion: 'success', completed_at: iso(NOW - 480_000) };
+  const idle = { name: POLICY.noPostStep, conclusion: 'success' };
+  const cases = [[], [attempt], [effective], [idle],
+    [attempt, idle, effective], [attempt, attempt, idle], [attempt, idle, idle],
+    [{ ...attempt, conclusion: 'failure' }, idle],
+  ];
+  for (const [i, steps] of cases.entries()) await t.test(String(i), async () => {
+    const f = fixture({ env: { ICAL_AUTOMATION_MODE: 'canary' }, history: { total_count: 1, workflow_runs: [historyRun()] },
+      jobs: { total_count: 1, jobs: [invocationJob({ steps })] } });
+    assert.equal((await f.run()).state, 'rejected'); assert.equal(f.state.post.length, 0);
+  });
+});
+test('B1-fix no-POST explícito no borra incidentes ni cuenta como éxito del watchdog', async () => {
+  const absent = fixture({ kind: 'watchdog', env: { ICAL_AUTOMATION_ARMED_AT: iso(NOW - 61 * 60_000) },
+    history: { total_count: 1, workflow_runs: [historyRun()] }, jobs: { total_count: 1, jobs: [noPostJob()] } });
+  assert.equal((await absent.run()).reason, 'no-effective-success'); assert.equal(absent.state.post.length, 0);
+  const failed = fixture({ history: { total_count: 2, workflow_runs: [historyRun(), historyRun({ id: 98, conclusion: 'failure' })] },
+    jobsByRun: { 99: { total_count: 1, jobs: [noPostJob()] }, 98: { total_count: 1, jobs: [invocationJob({ conclusion: 'failure', steps: [] })] } } });
+  assert.equal((await failed.run()).reason, 'circuit-open-previous-invocation'); assert.equal(failed.state.post.length, 0);
+});
+test('B1-fix pausas, mantenimiento e inspección acreditan no-POST sin incidentes ficticios', async () => {
+  for (const extra of [{ ICAL_AUTOMATION_MODE: 'maintenance' }, { ICAL_AUTOMATION_MODE: 'paused' },
+    { GITHUB_EVENT_NAME: 'workflow_dispatch', ICAL_OPERATION: 'inspect' }]) {
+    for (const kind of ['sync', 'watchdog']) {
+      const f = fixture({ kind, env: extra }); const r = await f.run();
+      assert.equal(r.noPost, true); assert.notEqual(r.state, 'rejected');
+      assert.equal(f.state.post.length + f.state.api.length, 0);
+    }
+  }
+  const paused = fixture({ pauseBeforePost: true });
+  assert.equal((await paused.run()).noPost, true); assert.equal(paused.state.post.length, 0);
+  const ambiguous = fixture({ networkError: true });
+  assert.equal((await ambiguous.run()).noPost, false); assert.equal(ambiguous.state.post.length, 1);
+});
+test('B1-fix emite prueba no_post explícita y YAML la registra solo sin éxito efectivo', () => {
+  for (const result of [{ state: 'paused', effective: false, noPost: true }, safeFailure(new Error('private'))]) {
+    const output = []; emit(result, { GITHUB_OUTPUT: 'out' }, (_p, s) => output.push(s), () => {});
+    assert.match(output[0], new RegExp(`no_post=${result.noPost}\\n`));
+  }
+  const require = createRequire(import.meta.url); const yaml = require('js-yaml');
+  const workflow = yaml.load(readFileSync('.github/workflows/ical-sync.yml', 'utf8'));
+  assert.deepEqual(workflow.concurrency, { group: 'ical-sync-h01', 'cancel-in-progress': false });
+  const step = workflow.jobs.invoke.steps.find(s => s.name === POLICY.noPostStep);
+  assert.match(step.if, /outputs\.no_post == 'true'/); assert.match(step.if, /outputs\.effective == 'false'/);
+  assert.ok(!JSON.stringify(step).includes('secrets.'));
+});
+test('B1-fix cola sustituida/cancelada antes de invoke no crea incidente falso', async () => {
+  for (const kind of ['guard', 'sync', 'watchdog']) {
+    const f = fixture({ kind, env: { ICAL_AUTOMATION_MODE: 'canary' },
+      history: { total_count: 2, workflow_runs: [historyRun({ id: 101, created_at: iso(NOW - 30_000), conclusion: 'cancelled' }), historyRun()] },
+      jobsByRun: { 101: { total_count: 0, jobs: [] } } });
+    assert.equal((await f.run()).state, 'canary-complete'); assert.equal(f.state.post.length, 0);
+  }
+});
+test('B1-fix salida inerte posterior preserva éxito canary, sin renovar frescura', async () => {
+  for (const mode of ['canary', 'enabled']) {
+    const f = fixture({ kind: 'watchdog', env: { ICAL_AUTOMATION_MODE: mode },
+      history: { total_count: 2, workflow_runs: [historyRun(), historyRun({ id: 98, created_at: iso(NOW - 900_000) })] },
+      jobsByRun: { 99: { total_count: 1, jobs: [noPostJob()] } } });
+    const r = await f.run();
+    assert.equal(r.state, mode === 'canary' ? 'canary-complete' : 'healthy');
+    if (mode === 'enabled') assert.equal(r.successRun, 98);
+    assert.equal(f.state.post.length, 0);
+  }
+});
+test('B1-fix orden requiere IDs inequívocos y no acepta inventario duplicado', async () => {
+  for (const opts of [{ self: { id: Number.MAX_SAFE_INTEGER + 1 } },
+    { history: { total_count: 2, workflow_runs: [historyRun(), historyRun()] } }]) {
+    const f = fixture(opts); assert.equal((await f.run()).state, 'rejected'); assert.equal(f.state.post.length, 0);
+  }
 });

@@ -8,6 +8,7 @@ export const POLICY = Object.freeze({
   endpoint: 'https://reservaslb.anduschile.com/api/public/ical-cron',
   syncWorkflow: 'ical-sync.yml', watchdogWorkflow: 'ical-watchdog.yml',
   invocationJob: 'ICAL_SYNC_H01', effectiveStep: 'ICAL_EFFECTIVE_H01_V1', staleMs: 3_600_000,
+  attemptStep: 'ICAL_PRODUCTION_ATTEMPT_H01_V1', noPostStep: 'ICAL_NO_POST_H01_V1',
 });
 export class AutomationFault extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -15,7 +16,7 @@ export class AutomationFault extends Error {
 const fail = code => { throw new AutomationFault(code); };
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 const time = value => typeof value === 'string' ? Date.parse(value) : NaN;
-const outcome = (state, reason, extra = {}) => ({ state, reason, effective: false, ...extra });
+const outcome = (state, reason, extra = {}) => ({ state, reason, effective: false, noPost: true, ...extra });
 
 function context(env) {
   if (env.GITHUB_ACTIONS !== 'true') return outcome('blocked', 'not-github-actions');
@@ -76,32 +77,39 @@ async function liveControl(env, cfg, get, kind) {
   ]);
   if (workflow.state !== 'active') return outcome('paused', 'workflow-disabled');
   if (head.object?.sha !== cfg.sha) fail('default-branch-changed');
-  if (String(run.id) !== env.GITHUB_RUN_ID || run.head_sha !== cfg.sha ||
+  if (!Number.isSafeInteger(run.id) || String(run.id) !== env.GITHUB_RUN_ID || run.head_sha !== cfg.sha ||
       run.head_branch !== POLICY.branch || run.event !== env.GITHUB_EVENT_NAME ||
       run.run_attempt !== 1 || run.path !== `.github/workflows/${filename}`) fail('run-context-mismatch');
   if (!Number.isFinite(time(run.created_at)) || time(run.created_at) < cfg.armed) {
     return outcome('blocked', 'queued-before-arming');
   }
-  return null;
+  return { run };
 }
 // Green is insufficient: only a successful invocation AND conditional marker
 // count. Maintenance/inspection/alert tests never create that marker.
-async function previousInvocation(env, cfg, get, clock, observePending = false) {
+async function previousInvocation(env, cfg, get, clock, current, observePending = false) {
   const list = await get(`/actions/workflows/${POLICY.syncWorkflow}/runs?branch=master&per_page=100`);
   if (!Array.isArray(list.workflow_runs) || !integer(list.total_count) ||
       list.total_count < list.workflow_runs.length || list.workflow_runs.length > 100) fail('invalid-run-history');
   const runs = list.workflow_runs;
+  if (new Set(runs.map(r => r.id)).size !== runs.length) fail('duplicate-history-run');
   if (runs.some(r => !Number.isFinite(time(r.created_at)) || time(r.created_at) > clock())) fail('invalid-history-time');
   const candidates = runs.filter(r => String(r.id) !== env.GITHUB_RUN_ID &&
     time(r.created_at) >= cfg.armed && r.head_sha === cfg.sha)
     .sort((a, b) => time(b.created_at) - time(a.created_at) || b.id - a.id);
+  let latest = null;
   for (const run of candidates) {
     if (!Number.isSafeInteger(run.id) || run.id <= 0 || run.head_branch !== POLICY.branch ||
         !['schedule', 'workflow_dispatch'].includes(run.event) ||
         run.path !== `.github/workflows/${POLICY.syncWorkflow}`) fail('invalid-history-context');
     if (run.run_attempt !== 1) fail('history-rerun-unverifiable');
     if (run.status !== 'completed') {
-      if (!observePending) fail('previous-run-still-pending');
+      // Dispatch order is not guaranteed. A later queued run must not deadlock
+      // this one, but a later running invocation is not safe to assume idle.
+      const order = time(run.created_at) - time(current.created_at) || run.id - current.id;
+      if (!observePending && !(order > 0 && run.status === 'queued')) {
+        fail(order < 0 ? 'previous-run-still-pending' : 'concurrent-run-still-pending');
+      }
       continue;
     }
     const page = await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
@@ -109,18 +117,38 @@ async function previousInvocation(env, cfg, get, clock, observePending = false) 
     const jobs = page.jobs.filter(j => j.name === POLICY.invocationJob);
     if (jobs.length > 1) fail('duplicate-invocation-job');
     const job = jobs[0];
-    if (!job || job.conclusion === 'skipped') continue;
+    if (!job) continue; // Complete job inventory proves invoke was not created.
     if (job.status !== 'completed') fail('previous-invocation-pending');
-    if (job.conclusion !== 'success' || run.conclusion !== 'success') return { incident: true, runId: run.id };
-    const markers = (job.steps || []).filter(s => s.name === POLICY.effectiveStep && s.conclusion === 'success');
-    if (markers.length > 1) fail('duplicate-effective-marker');
-    if (!markers.length) continue;
+    const steps = job.steps || [];
+    if (!Array.isArray(steps)) fail('invalid-invocation-steps');
+    const named = name => steps.filter(s => s.name === name);
+    const attempts = named(POLICY.attemptStep), markers = named(POLICY.effectiveStep), idle = named(POLICY.noPostStep);
+    if (attempts.length > 1 || markers.length > 1 || idle.length > 1) fail('duplicate-invocation-evidence');
+    const effective = markers[0]?.conclusion === 'success', noPost = idle[0]?.conclusion === 'success';
+    if (effective && noPost) fail('contradictory-invocation-evidence');
+    if (job.conclusion === 'skipped') {
+      if (steps.length) fail('contradictory-invocation-evidence');
+      continue;
+    }
+    if (effective) {
+      if (attempts[0]?.conclusion !== 'success' || job.conclusion !== 'success' || run.conclusion !== 'success') {
+        return { incident: true, runId: run.id };
+      }
+    } else {
+      // A skipped executor or explicit no-POST marker is positive evidence of
+      // no request. Missing steps/marker, even on green jobs, are ambiguous.
+      if (attempts[0]?.conclusion === 'skipped' && !noPost) continue;
+      if (noPost && attempts[0]?.conclusion === 'success') continue;
+      return { incident: true, runId: run.id };
+    }
     const completed = time(markers[0].completed_at);
     if (!Number.isFinite(completed) || completed < cfg.armed || completed < time(run.created_at) || completed > clock()) fail('invalid-effective-time');
-    return { incident: false, runId: run.id, completed };
+    // Scan the entire epoch: a later/older completed incident must not be
+    // hidden by an otherwise valid success (including out-of-order execution).
+    if (!latest || completed > latest.completed) latest = { incident: false, runId: run.id, completed };
   }
   if (list.total_count > runs.length && !runs.some(r => time(r.created_at) < cfg.armed)) fail('history-window-exhausted');
-  return null;
+  return latest;
 }
 export function validateSyncResponse(httpStatus, body) {
   if (httpStatus !== 200) fail('production-http-error');
@@ -149,12 +177,12 @@ export async function evaluate({ kind, env, githubFetch, productionFetch, now })
   const cfg = configuration(env, clock());
   if (cfg.state) return cfg;
   const get = githubClient(env, githubFetch);
-  const blocked = await liveControl(env, cfg, get, kind);
-  if (blocked) {
-    if (kind === 'watchdog' && blocked.reason === 'workflow-disabled') fail('enabled-workflow-disabled');
-    return blocked;
+  const control = await liveControl(env, cfg, get, kind);
+  if (control.state) {
+    if (kind === 'watchdog' && control.reason === 'workflow-disabled') fail('enabled-workflow-disabled');
+    return control;
   }
-  const previous = await previousInvocation(env, cfg, get, clock, kind === 'watchdog');
+  const previous = await previousInvocation(env, cfg, get, clock, control.run, kind === 'watchdog');
   if (previous?.incident) fail('circuit-open-previous-invocation');
   if (cfg.canary && previous) return outcome('canary-complete', 'one-invocation-already-validated');
   if (kind === 'watchdog') {
@@ -181,15 +209,15 @@ export async function evaluate({ kind, env, githubFetch, productionFetch, now })
   if (!(response.headers.get('content-type') || '').includes('application/json')) fail('production-not-json');
   const body = await boundedJson(response, 64 * 1024, 'production-http-error');
   const counts = validateSyncResponse(response.status, body);
-  return { state: 'effective', reason: 'validated-h01-sync', effective: true, attemptStartedAt, counts };
+  return { state: 'effective', reason: 'validated-h01-sync', effective: true, noPost: false, attemptStartedAt, counts };
 }
 export function safeFailure(error) {
-  return outcome('rejected', error instanceof AutomationFault ? error.code : 'internal-error');
+  return outcome('rejected', error instanceof AutomationFault ? error.code : 'internal-error', { noPost: false });
 }
 export function exitCode(result) { return ['rejected', 'alert-test'].includes(result.state) ? 1 : 0; }
 export function emit(result, env, write = appendFileSync, log = console.log) {
   log(JSON.stringify(result));
-  if (env.GITHUB_OUTPUT) write(env.GITHUB_OUTPUT, `state=${result.state}\neffective=${result.effective}\n`);
+  if (env.GITHUB_OUTPUT) write(env.GITHUB_OUTPUT, `state=${result.state}\neffective=${result.effective}\nno_post=${result.noPost === true}\n`);
   if (env.GITHUB_STEP_SUMMARY) write(env.GITHUB_STEP_SUMMARY,
     `### iCal H01\n\nEstado: **${result.state}**. Motivo: ${result.reason}.\n\nSincronización efectiva en este paso: **${result.effective}**.\n`);
 }

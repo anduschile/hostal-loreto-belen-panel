@@ -71,3 +71,6 @@ jobs:
       - name: ICAL_EFFECTIVE_H01_V1
         if: steps.execute.outputs.state == 'effective' && steps.execute.outputs.effective == 'true'
         run: echo 'Sincronización efectiva H01 validada; sin contenido privado.'
+      - name: ICAL_NO_POST_H01_V1
+        if: steps.execute.outputs.no_post == 'true' && steps.execute.outputs.effective == 'false'
+        run: echo 'Salida inerte acreditada; no se envió POST.'
