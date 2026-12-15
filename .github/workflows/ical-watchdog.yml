@@ -1,0 +1,42 @@
+# Read-only observer: no production secrets, PANEL calls or deployment access.
+name: ical-watchdog
+on:
+  schedule:
+    - cron: '22,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'inspect is inert; alert-test fails synthetically without production access'
+        type: choice
+        options: [inspect, check, alert-test]
+        default: inspect
+permissions: {}
+concurrency:
+  group: ical-watchdog-h01
+  cancel-in-progress: false
+env:
+  ICAL_AUTOMATION_MODE: ${{ vars.ICAL_AUTOMATION_MODE }}
+  ICAL_AUTOMATION_APPROVED_SHA: ${{ vars.ICAL_AUTOMATION_APPROVED_SHA }}
+  ICAL_AUTOMATION_ARMED_AT: ${{ vars.ICAL_AUTOMATION_ARMED_AT }}
+  ICAL_OPERATION: ${{ inputs.operation }}
+jobs:
+  watch:
+    name: ICAL_WATCHDOG_H01
+    if: github.repository == 'anduschile/hostal-loreto-belen-panel' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout v7, reviewed immutable revision
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: scripts/ical-automation.mjs
+          sparse-checkout-cone-mode: false
+          ref: ${{ github.sha }}
+      - name: ICAL_OBSERVER_H01
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: node scripts/ical-automation.mjs watchdog
