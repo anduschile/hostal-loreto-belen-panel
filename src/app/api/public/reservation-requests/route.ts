@@ -7,6 +7,7 @@ import { GENERIC_ERROR, mapDbError } from "@/lib/public-api/errors";
 import { getTurnstileSecret, verifyTurnstile } from "@/lib/public-api/turnstile";
 import { checkFreshness, isUncertain } from "@/lib/ical/guard";
 import { HOLD_HOURS, issueFields, ReservationRequestSchema } from "@/lib/public-api/schema";
+import { checkTestAutomationAuthorization } from "@/lib/public-api/testAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,8 +45,18 @@ export async function POST(req: Request) {
     // Interruptor de activación comercial, cerrado por defecto: ausente, vacío, "false" o
     // cualquier valor distinto de "true" bloquea. Se evalúa antes de leer el cuerpo, Turnstile,
     // Supabase o cualquier otro efecto. Su habilitación requiere autorización independiente.
+    //
+    // LB-TAR-01/WEB-67A Fase 5B: con el interruptor comercial cerrado, una solicitud puede
+    // igualmente llegar a las validaciones normales SOLO si trae una autorización temporal de
+    // pruebas automatizadas de backend (ver testAuth.ts) — un mecanismo totalmente aparte,
+    // nunca entregado a WEB-67A ni a ningún navegador, que falla cerrado ante cualquier
+    // configuración ausente, incorrecta o ambigua, y que nunca toca este interruptor.
     if (process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED !== "true") {
-        return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
+        const testAuth = checkTestAutomationAuthorization(req.headers);
+        if (!testAuth.authorized) {
+            return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
+        }
+        console.error("[public-api][test-auth] solicitud de prueba automatizada autorizada en testing (interruptor comercial sigue cerrado).");
     }
 
     let body: unknown;
