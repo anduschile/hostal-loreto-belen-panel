@@ -71,6 +71,7 @@ const baseParams = {
     clientTotalPrice: 1, // intento de manipulación: el cliente manda $1
     overrideAuthorized: false,
     overrideReason: null as string | null,
+    overrideNightlyRateClp: null as number | null,
 };
 
 test("reserva particular directa: el servidor IGNORA el total manipulado por el cliente y cobra tarifa pública × noches", async () => {
@@ -79,6 +80,8 @@ test("reserva particular directa: el servidor IGNORA el total manipulado por el 
     assert.equal(r.total_price, 324000); // 108000 × 3, NO el $1 que mandó el cliente
     assert.ok(r.info.applied);
     assert.equal((r.info as any).overridden, false);
+    assert.equal((r.info as any).effective_nightly_rate_clp, 108000);
+    assert.equal((r.info as any).effective_total_clp, 324000);
 });
 
 test("sin tarifa configurada para el tipo: se respeta el ingreso manual (nunca se fuerza un 0)", async () => {
@@ -89,24 +92,54 @@ test("sin tarifa configurada para el tipo: se respeta el ingreso manual (nunca s
     assert.equal((r.info as any).reason, "sin_tarifa_configurada");
 });
 
-test("excepción NO autorizada (recepción, sin ser superadmin): se ignora el motivo y se cobra la tarifa pública", async () => {
+test("excepción NO autorizada (recepción, sin ser superadmin): se ignora el motivo y la tarifa por noche enviada, y se cobra la tarifa pública", async () => {
     const { applyParticularPricing } = await import(new URL("../src/lib/public-rates/applyParticularPricing.ts", import.meta.url).href);
-    const r = await applyParticularPricing({ ...baseParams, clientTotalPrice: 50000, overrideAuthorized: false, overrideReason: "cortesía" });
+    const r = await applyParticularPricing({ ...baseParams, overrideAuthorized: false, overrideReason: "cortesía", overrideNightlyRateClp: 50000 });
     assert.equal(r.total_price, 324000);
+    assert.equal((r.info as any).overridden, false);
 });
 
-test("excepción autorizada (superadmin) CON motivo: se respeta el monto del formulario y queda marcado como override", async () => {
+test("excepción autorizada (superadmin) CON motivo, expresada como tarifa POR NOCHE: se respeta esa tarifa y el total se calcula en servidor (nunca se confía en un total enviado por el cliente)", async () => {
     const { applyParticularPricing } = await import(new URL("../src/lib/public-rates/applyParticularPricing.ts", import.meta.url).href);
-    const r = await applyParticularPricing({ ...baseParams, clientTotalPrice: 50000, overrideAuthorized: true, overrideReason: "cortesía autorizada por gerencia" });
-    assert.equal(r.total_price, 50000);
+    // Caso real de la Fase 3B (reserva #373, triple 2 noches): la excepción es $90.000 POR NOCHE,
+    // no $90.000 de total. Aquí con 3 noches (baseParams), el total debe ser 90.000 × 3 = 270.000.
+    const r = await applyParticularPricing({
+        ...baseParams,
+        clientTotalPrice: 999999, // cualquier total que mande el cliente se ignora por completo
+        overrideAuthorized: true,
+        overrideReason: "cortesía autorizada por gerencia",
+        overrideNightlyRateClp: 90000,
+    });
+    assert.equal(r.total_price, 270000); // 90.000 × 3 noches, NO el total que mandó el cliente
     assert.ok(r.info.applied);
     assert.equal((r.info as any).overridden, true);
+    assert.equal((r.info as any).nightly_rate_clp, 108000); // oficial, sin tocar
+    assert.equal((r.info as any).canonical_total_clp, 324000); // oficial, sin tocar
+    assert.equal((r.info as any).effective_nightly_rate_clp, 90000);
+    assert.equal((r.info as any).effective_total_clp, 270000);
 });
 
 test("excepción autorizada pero SIN motivo: no cuenta como override (se exige motivo explícito)", async () => {
     const { applyParticularPricing } = await import(new URL("../src/lib/public-rates/applyParticularPricing.ts", import.meta.url).href);
-    const r = await applyParticularPricing({ ...baseParams, clientTotalPrice: 50000, overrideAuthorized: true, overrideReason: "" });
+    const r = await applyParticularPricing({ ...baseParams, overrideAuthorized: true, overrideReason: "", overrideNightlyRateClp: 90000 });
     assert.equal(r.total_price, 324000);
+    assert.equal((r.info as any).overridden, false);
+});
+
+test("excepción autorizada CON motivo pero con tarifa por noche igual a la oficial: no cuenta como override (no hay diferencia real)", async () => {
+    const { applyParticularPricing } = await import(new URL("../src/lib/public-rates/applyParticularPricing.ts", import.meta.url).href);
+    const r = await applyParticularPricing({ ...baseParams, overrideAuthorized: true, overrideReason: "motivo cualquiera", overrideNightlyRateClp: 108000 });
+    assert.equal(r.total_price, 324000);
+    assert.equal((r.info as any).overridden, false);
+});
+
+test("excepción autorizada CON motivo pero con tarifa por noche inválida (cero, negativa o no numérica): se ignora, no cuenta como override", async () => {
+    const { applyParticularPricing } = await import(new URL("../src/lib/public-rates/applyParticularPricing.ts", import.meta.url).href);
+    for (const bad of [0, -1, NaN, null]) {
+        const r = await applyParticularPricing({ ...baseParams, overrideAuthorized: true, overrideReason: "motivo", overrideNightlyRateClp: bad as any });
+        assert.equal(r.total_price, 324000, `overrideNightlyRateClp=${bad}`);
+        assert.equal((r.info as any).overridden, false, `overrideNightlyRateClp=${bad}`);
+    }
 });
 
 test("no aplica: reserva con convenio de empresa (company_id) no toca la tarifa pública", async () => {

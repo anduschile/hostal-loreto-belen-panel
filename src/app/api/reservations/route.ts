@@ -119,12 +119,22 @@ export async function POST(req: Request) {
             clientTotalPrice: parsed.total_price,
             overrideAuthorized: auth.role === "superadmin",
             overrideReason: typeof body.price_override_reason === "string" ? body.price_override_reason : null,
+            // LB-TAR-01 Fase 3B: la excepción se expresa como tarifa POR NOCHE, nunca como total
+            // de estadía (evita la ambigüedad observada en testing, reserva #373).
+            overrideNightlyRateClp:
+                typeof body.price_override_nightly_rate_clp === "number"
+                    ? body.price_override_nightly_rate_clp
+                    : typeof body.price_override_nightly_rate_clp === "string" && body.price_override_nightly_rate_clp.trim() !== ""
+                      ? Number(body.price_override_nightly_rate_clp)
+                      : null,
         });
         parsed.total_price = pricing.total_price ?? parsed.total_price;
         if (pricing.info.applied && pricing.info.overridden) {
             parsed.notes = appendNote(
                 parsed.notes,
-                `Excepción tarifaria autorizada por ${await actorRef(auth.user)}: ${body.price_override_reason} (tarifa pública ${pricing.info.room_type}: $${pricing.info.canonical_total_clp}, cobrado: $${parsed.total_price}).`
+                `Excepción tarifaria autorizada por ${await actorRef(auth.user)}: ${body.price_override_reason} ` +
+                    `(tarifa oficial ${pricing.info.room_type}: $${pricing.info.nightly_rate_clp}/noche × ${pricing.info.nights} noche(s) = $${pricing.info.canonical_total_clp}; ` +
+                    `tarifa excepcional: $${pricing.info.effective_nightly_rate_clp}/noche × ${pricing.info.nights} noche(s) = $${pricing.info.effective_total_clp}).`
             );
         }
 

@@ -12,10 +12,15 @@
 // ya las bloquea antes de llegar aquí (ver POST /api/reservations). Las solicitudes web
 // tampoco: llegan por /api/public/reservation-requests, una ruta y una función SQL distintas.
 //
-// El precio del cliente SOLO se respeta si: (a) hay una excepción autorizada (superadmin,
-// con motivo) o (b) no existe tarifa pública configurada para ese tipo (no se fuerza un 0).
-// En cualquier otro caso se sobrescribe con el total calculado por el servidor: nunca se
-// confía en un total_price enviado por el cliente como fuente de verdad del precio.
+// El precio del cliente SOLO se respeta si no existe tarifa pública configurada para ese tipo
+// (no se fuerza un 0) o si la reserva no es particular directa (no_aplica). Para una reserva
+// particular directa CON tarifa pública, el total_price que mande el cliente se IGNORA por
+// completo: nunca se confía en él como fuente de verdad del precio, ni siquiera para detectar
+// una excepción. Una excepción tarifaria solo puede expresarse como una tarifa POR NOCHE
+// alternativa (overrideNightlyRateClp), nunca como un total de estadía directamente — ver
+// LB-TAR-01 Fase 3B: ingresar una excepción como total llevó a una ambigüedad real en testing
+// (reserva #373: $90.000 se tecleó queriendo decir "por noche" y el sistema lo tomó como total
+// de 2 noches).
 
 import { createClient } from "@/lib/supabase/server";
 import { nightsBetweenISO } from "@/lib/reservations/move";
@@ -24,7 +29,16 @@ import { getPublicRate } from "./repository";
 import { computeParticularTotal } from "./pricing";
 
 export type ParticularPricingInfo =
-    | { applied: true; room_type: string; nightly_rate_clp: number; nights: number; canonical_total_clp: number; overridden: boolean }
+    | {
+          applied: true;
+          room_type: string;
+          nightly_rate_clp: number;
+          nights: number;
+          canonical_total_clp: number;
+          overridden: boolean;
+          effective_nightly_rate_clp: number;
+          effective_total_clp: number;
+      }
     | { applied: false; reason: "no_aplica" | "sin_tarifa_configurada" };
 
 const OTA_SOURCES = new Set(["booking", "airbnb", "expedia"]);
@@ -40,8 +54,10 @@ export async function applyParticularPricing(params: {
     clientTotalPrice: number | null | undefined;
     overrideAuthorized: boolean;
     overrideReason?: string | null;
+    /** Excepción tarifaria expresada como tarifa POR NOCHE (nunca como total de estadía). */
+    overrideNightlyRateClp?: number | null;
 }): Promise<{ total_price: number | null; info: ParticularPricingInfo }> {
-    const { roomId, fulfillmentType, companyId, status, source, checkIn, checkOut, clientTotalPrice, overrideAuthorized, overrideReason } = params;
+    const { roomId, fulfillmentType, companyId, status, source, checkIn, checkOut, clientTotalPrice, overrideAuthorized, overrideReason, overrideNightlyRateClp } = params;
 
     const isParticularDirect =
         fulfillmentType === "INTERNAL" &&
@@ -77,12 +93,32 @@ export async function applyParticularPricing(params: {
     const nights = nightsBetweenISO(checkIn, checkOut);
     const canonicalTotal = computeParticularTotal(nightlyRate, nights);
 
+    // La excepción se valida siempre como tarifa POR NOCHE, nunca como un total de estadía
+    // directamente: un total que "casualmente" coincide con lo que mandó el cliente no basta
+    // (y el total_price del cliente ya no se usa para nada en esta rama, ni para detectar la
+    // excepción ni como valor a respetar — ver nota al inicio del archivo).
     const hasReason = typeof overrideReason === "string" && overrideReason.trim() !== "";
-    const clientDiffers = clientTotalPrice != null && Math.round(Number(clientTotalPrice)) !== canonicalTotal;
-    const overridden = overrideAuthorized && hasReason && clientDiffers;
+    const nightlyOverrideValid =
+        overrideNightlyRateClp != null &&
+        Number.isFinite(Number(overrideNightlyRateClp)) &&
+        Number(overrideNightlyRateClp) > 0;
+    const nightlyDiffers = nightlyOverrideValid && Math.round(Number(overrideNightlyRateClp)) !== nightlyRate;
+    const overridden = overrideAuthorized && hasReason && nightlyDiffers;
+
+    const effectiveNightlyRate = overridden ? Math.round(Number(overrideNightlyRateClp)) : nightlyRate;
+    const effectiveTotal = overridden ? computeParticularTotal(effectiveNightlyRate, nights) : canonicalTotal;
 
     return {
-        total_price: overridden ? Math.round(Number(clientTotalPrice)) : canonicalTotal,
-        info: { applied: true, room_type: roomType, nightly_rate_clp: nightlyRate, nights, canonical_total_clp: canonicalTotal, overridden },
+        total_price: effectiveTotal,
+        info: {
+            applied: true,
+            room_type: roomType,
+            nightly_rate_clp: nightlyRate,
+            nights,
+            canonical_total_clp: canonicalTotal,
+            overridden,
+            effective_nightly_rate_clp: effectiveNightlyRate,
+            effective_total_clp: effectiveTotal,
+        },
     };
 }

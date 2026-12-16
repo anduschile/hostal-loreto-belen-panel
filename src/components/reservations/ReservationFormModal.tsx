@@ -159,6 +159,10 @@ export default function ReservationFormModal({
     // calcular y validar el precio al guardar (nunca confía en lo que mande el formulario).
     const [publicRates, setPublicRates] = useState<Record<string, number | null> | null>(null);
     const [priceOverrideReason, setPriceOverrideReason] = useState("");
+    // LB-TAR-01 Fase 3B: la excepción se ingresa como tarifa POR NOCHE, nunca como un total de
+    // estadía directamente (evita la ambigüedad real observada en testing: reserva #373, $90.000
+    // tecleado queriendo decir "por noche" e interpretado como total de 2 noches).
+    const [nightlyRateOverrideInput, setNightlyRateOverrideInput] = useState("");
 
     // --- COMPUTED ---
     const selectedCompanyData = useMemo(() => {
@@ -214,22 +218,40 @@ export default function ReservationFormModal({
         return { room_type: room.room_type, nightly_rate_clp: rate };
     }, [isParticularDirectCreate, publicRates, formRoomId, rooms]);
 
-    // Total: solo una vez que también hay fechas (noches > 0).
+    // Total oficial: solo una vez que también hay fechas (noches > 0).
     const suggestedPublicTotal = useMemo(() => {
         if (!selectedRoomRate || nights <= 0) return null;
         return { ...selectedRoomRate, nights, total_clp: selectedRoomRate.nightly_rate_clp * nights };
     }, [selectedRoomRate, nights]);
 
-    // Autocompleta el total sugerido solo si el campo sigue vacío (no pisa un valor ya escrito).
-    useEffect(() => {
-        if (suggestedPublicTotal && (formTotalPrice === "" || formTotalPrice === "0")) {
-            setFormTotalPrice(String(suggestedPublicTotal.total_clp));
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [suggestedPublicTotal]);
+    // LB-TAR-01 Fase 3B: la excepción (solo superadmin) se expresa como tarifa POR NOCHE, nunca
+    // como total de estadía. Sin una tarifa por noche distinta de la oficial, la tarifa efectiva
+    // ES la oficial. El campo Total ya no se edita a mano en este modo: siempre se deriva de
+    // tarifa_efectiva × noches, igual para recepción que para superadmin.
+    const effectiveNightlyRate = useMemo(() => {
+        if (!selectedRoomRate) return null;
+        if (!isSuperadmin) return selectedRoomRate.nightly_rate_clp;
+        const n = Number(nightlyRateOverrideInput);
+        if (nightlyRateOverrideInput.trim() === "" || !Number.isFinite(n) || n <= 0) return selectedRoomRate.nightly_rate_clp;
+        return Math.round(n);
+    }, [selectedRoomRate, isSuperadmin, nightlyRateOverrideInput]);
 
     const priceDiffersFromPublicRate =
-        suggestedPublicTotal != null && Number(formTotalPrice) !== suggestedPublicTotal.total_clp;
+        selectedRoomRate != null && effectiveNightlyRate != null && effectiveNightlyRate !== selectedRoomRate.nightly_rate_clp;
+
+    const effectiveTotal = useMemo(() => {
+        if (effectiveNightlyRate == null || nights <= 0) return null;
+        return effectiveNightlyRate * nights;
+    }, [effectiveNightlyRate, nights]);
+
+    // Con tarifa pública configurada para el tipo elegido, el campo Total se deriva siempre de
+    // tarifa_efectiva × noches: nunca se pisa un valor "ya escrito" porque ya no se escribe a mano.
+    useEffect(() => {
+        if (isParticularDirectCreate && selectedRoomRate && effectiveTotal != null) {
+            setFormTotalPrice(String(effectiveTotal));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isParticularDirectCreate, selectedRoomRate, effectiveTotal]);
 
     // Aviso de solapamiento: consulta con debounce cuando cambian habitación o fechas.
     // No bloquea el guardado; si la consulta falla, simplemente no se muestra nada.
@@ -695,9 +717,13 @@ export default function ReservationFormModal({
             check_out: formCheckOut,
             status: formStatus,
             total_price: Number(formTotalPrice) || 0,
-            // LB-TAR-01: solo tiene efecto si el servidor detecta una diferencia real con la
-            // tarifa pública Y quien guarda es superadmin; de lo contrario se ignora.
-            ...(isParticularDirectCreate && priceDiffersFromPublicRate && priceOverrideReason.trim() ? { price_override_reason: priceOverrideReason.trim() } : {}),
+            // LB-TAR-01 Fase 3B: la excepción se manda como tarifa POR NOCHE, nunca como total;
+            // el servidor recalcula el total él mismo (nunca confía en el de arriba). Solo tiene
+            // efecto si el servidor detecta una diferencia real con la tarifa pública oficial Y
+            // quien guarda es superadmin; de lo contrario se ignora por completo.
+            ...(isParticularDirectCreate && priceDiffersFromPublicRate && priceOverrideReason.trim() && effectiveNightlyRate != null
+                ? { price_override_reason: priceOverrideReason.trim(), price_override_nightly_rate_clp: effectiveNightlyRate }
+                : {}),
             notes: notesToSend || null,
             companions_json: formCompanions.length > 0 ? formCompanions : null,
             ...(!reservationToEdit && formStatus === "checked_out" && historicalReason.trim() ? { historical_entry: { reason: historicalReason.trim() } } : {}),
@@ -1715,43 +1741,100 @@ export default function ReservationFormModal({
                                 </h4>
                                 <div className="space-y-4">
                                     <div>
-                                        <label className="block text-sm font-bold text-gray-800 mb-1">
-                                            Total (CLP)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min="0"
-                                            required
-                                            value={formTotalPrice}
-                                            onChange={(e) => setFormTotalPrice(e.target.value)}
-                                            readOnly={isParticularDirectCreate && !!suggestedPublicTotal && !isSuperadmin}
-                                            className={`w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800 ${isParticularDirectCreate && suggestedPublicTotal && !isSuperadmin ? "bg-slate-50 cursor-not-allowed" : ""}`}
-                                            placeholder="$ 0"
-                                        />
-                                        {isParticularDirectCreate && suggestedPublicTotal && !isSuperadmin && (
-                                            <p className="mt-1 text-xs text-slate-400">Tarifa pública fija: solo un superadmin puede autorizar un monto distinto.</p>
-                                        )}
-                                        {isParticularDirectCreate && suggestedPublicTotal && (
-                                            <p className="mt-1 text-xs text-slate-500">
-                                                Tarifa pública ({suggestedPublicTotal.room_type}): ${suggestedPublicTotal.nightly_rate_clp.toLocaleString("es-CL")} × {suggestedPublicTotal.nights} noche(s) = ${suggestedPublicTotal.total_clp.toLocaleString("es-CL")} (con IVA).
-                                            </p>
-                                        )}
-                                        {isParticularDirectCreate && publicRates && !suggestedPublicTotal && formRoomId && nights > 0 && (
-                                            <p className="mt-1 text-xs text-amber-600">Sin tarifa pública configurada para este tipo de habitación: el total se deja a ingreso manual.</p>
-                                        )}
-                                        {/* Solo superadmin puede llegar a esta diferencia: para recepción el campo es de solo lectura (arriba). */}
-                                        {isParticularDirectCreate && isSuperadmin && priceDiffersFromPublicRate && (
-                                            <div className="mt-2">
-                                                <label className="block text-xs font-bold text-amber-700 uppercase mb-1">Motivo de la excepción tarifaria (obligatorio para cobrar distinto a la tarifa pública)</label>
+                                        {/* LB-TAR-01 Fase 3B: para una reserva particular directa CON tarifa pública, la
+                                            excepción se ingresa siempre como tarifa POR NOCHE, nunca como total de estadía
+                                            (evita la ambigüedad real observada en testing: reserva #373, $90.000 tecleado
+                                            queriendo decir "por noche" e interpretado como total de 2 noches). */}
+                                        {isParticularDirectCreate && suggestedPublicTotal ? (
+                                            <>
+                                                <div className="grid grid-cols-2 gap-3 text-sm">
+                                                    <div>
+                                                        <span className="block text-xs font-bold text-gray-500 uppercase">Tarifa oficial / noche</span>
+                                                        <span className="block text-base font-semibold text-gray-700">
+                                                            ${suggestedPublicTotal.nightly_rate_clp.toLocaleString("es-CL")}
+                                                        </span>
+                                                    </div>
+                                                    <div>
+                                                        <span className="block text-xs font-bold text-gray-500 uppercase">Noches</span>
+                                                        <span className="block text-base font-semibold text-gray-700">{suggestedPublicTotal.nights}</span>
+                                                    </div>
+                                                </div>
+
+                                                {isSuperadmin ? (
+                                                    <div className="mt-3">
+                                                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Tarifa efectiva / noche (editable solo por superadmin)</label>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            value={nightlyRateOverrideInput}
+                                                            onChange={(e) => setNightlyRateOverrideInput(e.target.value)}
+                                                            placeholder={String(suggestedPublicTotal.nightly_rate_clp)}
+                                                            className="w-full border border-gray-300 p-2 rounded text-sm"
+                                                        />
+                                                        <p className="mt-1 text-xs text-slate-400">
+                                                            Vacío o igual a ${suggestedPublicTotal.nightly_rate_clp.toLocaleString("es-CL")} = sin excepción (tarifa oficial).
+                                                        </p>
+                                                    </div>
+                                                ) : (
+                                                    <p className="mt-2 text-xs text-slate-400">Tarifa pública fija: solo un superadmin puede autorizar una tarifa por noche distinta.</p>
+                                                )}
+
+                                                {priceDiffersFromPublicRate && effectiveNightlyRate != null && (
+                                                    <p className={`mt-2 text-sm font-semibold ${effectiveNightlyRate < suggestedPublicTotal.nightly_rate_clp ? "text-emerald-700" : "text-amber-700"}`}>
+                                                        {effectiveNightlyRate < suggestedPublicTotal.nightly_rate_clp ? "Descuento" : "Recargo"}: $
+                                                        {Math.abs((effectiveTotal ?? 0) - suggestedPublicTotal.total_clp).toLocaleString("es-CL")}
+                                                    </p>
+                                                )}
+
+                                                <label className="block text-sm font-bold text-gray-800 mt-3 mb-1">
+                                                    Total calculado de la estadía (CLP, con IVA)
+                                                </label>
                                                 <input
-                                                    type="text"
-                                                    value={priceOverrideReason}
-                                                    onChange={(e) => setPriceOverrideReason(e.target.value)}
-                                                    className="w-full border border-amber-300 p-2 rounded text-sm"
-                                                    placeholder="Ej.: cortesía autorizada, promoción puntual…"
+                                                    type="number"
+                                                    min="0"
+                                                    required
+                                                    value={formTotalPrice}
+                                                    readOnly
+                                                    className="w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800 bg-slate-50 cursor-not-allowed"
+                                                    placeholder="$ 0"
                                                 />
-                                                <p className="mt-1 text-xs text-amber-700">Sin motivo, el servidor igual guardará la tarifa pública (${suggestedPublicTotal?.total_clp.toLocaleString("es-CL")}).</p>
-                                            </div>
+                                                <p className="mt-1 text-xs text-slate-500">
+                                                    ${(effectiveNightlyRate ?? suggestedPublicTotal.nightly_rate_clp).toLocaleString("es-CL")} × {suggestedPublicTotal.nights} noche(s) = $
+                                                    {(effectiveTotal ?? suggestedPublicTotal.total_clp).toLocaleString("es-CL")} (con IVA). El total nunca se edita directamente: se calcula siempre a partir de la tarifa por noche.
+                                                </p>
+
+                                                {isSuperadmin && priceDiffersFromPublicRate && (
+                                                    <div className="mt-2">
+                                                        <label className="block text-xs font-bold text-amber-700 uppercase mb-1">Motivo de la excepción tarifaria (obligatorio para cobrar una tarifa por noche distinta a la oficial)</label>
+                                                        <input
+                                                            type="text"
+                                                            value={priceOverrideReason}
+                                                            onChange={(e) => setPriceOverrideReason(e.target.value)}
+                                                            className="w-full border border-amber-300 p-2 rounded text-sm"
+                                                            placeholder="Ej.: cortesía autorizada, promoción puntual…"
+                                                        />
+                                                        <p className="mt-1 text-xs text-amber-700">Sin motivo, el servidor igual guardará la tarifa oficial (${suggestedPublicTotal.total_clp.toLocaleString("es-CL")}).</p>
+                                                    </div>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <>
+                                                <label className="block text-sm font-bold text-gray-800 mb-1">
+                                                    Total (CLP)
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    required
+                                                    value={formTotalPrice}
+                                                    onChange={(e) => setFormTotalPrice(e.target.value)}
+                                                    className="w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800"
+                                                    placeholder="$ 0"
+                                                />
+                                                {isParticularDirectCreate && publicRates && formRoomId && nights > 0 && (
+                                                    <p className="mt-1 text-xs text-amber-600">Sin tarifa pública configurada para este tipo de habitación: el total se deja a ingreso manual.</p>
+                                                )}
+                                            </>
                                         )}
                                     </div>
 
