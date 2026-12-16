@@ -57,6 +57,7 @@ afterEach(() => {
 const valid = {
     check_in: "2026-12-10", check_out: "2026-12-12", room_type: "doble", adults: 2,
     full_name: "Ana Perez", email: "ana@example.com", turnstile_token: "tok-123",
+    accepted_nightly_rate_clp: 108000, // WEB-67A Fase 5D: ahora obligatorio en el esquema.
 };
 async function post(body: unknown, headers: Record<string, string> = {}) {
     const { POST } = await import("../src/app/api/public/reservation-requests/route");

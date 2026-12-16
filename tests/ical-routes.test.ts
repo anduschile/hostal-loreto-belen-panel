@@ -310,7 +310,7 @@ const AVAIL = [{ room_type: "doble", rooms_available: 2, max_adults: 3 }, { room
 const FRESH = new Date(Date.now() - 10 * 60_000).toISOString();
 const STALE = new Date(Date.now() - 6 * 3_600_000).toISOString();
 const availReq = () => new Request("https://hostal.example.invalid/api/public/availability?check_in=2027-02-10&check_out=2027-02-12");
-const reqBody = { check_in: "2027-02-10", check_out: "2027-02-12", room_type: "doble", adults: 2, children: 0, full_name: "Persona Ficticia", email: "ficticia@example.invalid" };
+const reqBody = { check_in: "2027-02-10", check_out: "2027-02-12", room_type: "doble", adults: 2, children: 0, full_name: "Persona Ficticia", email: "ficticia@example.invalid", accepted_nightly_rate_clp: 108000 };
 const postReq = () => new Request("https://hostal.example.invalid/api/public/reservation-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reqBody) });
 const CREATED = { data: [{ out_reservation_id: 1, out_code: "W1", out_hold_expires_at: new Date(Date.now() + 3_600_000).toISOString() }], error: null };
 
