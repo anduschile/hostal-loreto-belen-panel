@@ -41,6 +41,13 @@ function fakeCreated(body: Record<string, unknown>, origin: string | null) {
 export async function POST(req: Request) {
     const origin = req.headers.get("origin");
 
+    // Interruptor de activación comercial, cerrado por defecto: ausente, vacío, "false" o
+    // cualquier valor distinto de "true" bloquea. Se evalúa antes de leer el cuerpo, Turnstile,
+    // Supabase o cualquier otro efecto. Su habilitación requiere autorización independiente.
+    if (process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED !== "true") {
+        return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
+    }
+
     let body: unknown;
     try {
         const raw = await req.text();

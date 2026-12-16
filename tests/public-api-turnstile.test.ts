@@ -28,7 +28,7 @@ before(() => {
     });
 });
 
-const saved = { secret: env.TURNSTILE_SECRET_KEY, node: env.NODE_ENV, salt: env.PUBLIC_API_HASH_SALT };
+const saved = { secret: env.TURNSTILE_SECRET_KEY, node: env.NODE_ENV, salt: env.PUBLIC_API_HASH_SALT, gate: env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED };
 beforeEach(() => {
     rpcCalls = 0;
     lastRpcArgs = undefined;
@@ -36,6 +36,9 @@ beforeEach(() => {
     env.TURNSTILE_SECRET_KEY = "test-secret-value";
     env.NODE_ENV = "test";
     env.PUBLIC_API_HASH_SALT = "salt";
+    // LB-TAR-01: interruptor de activación comercial, cerrado por defecto; estos tests
+    // ejercitan el comportamiento detrás de la guarda, así que la habilitan explícitamente.
+    env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED = "true";
     fetchImpl = async () => Response.json({ success: true });
     globalThis.fetch = (async (url: any, init: any) => {
         fetchCalls.push({ url: String(url), body: init.body as URLSearchParams });
@@ -46,7 +49,7 @@ beforeEach(() => {
 afterEach(() => {
     globalThis.fetch = realFetch;
     console.error = realConsoleError;
-    for (const [k, v] of [["TURNSTILE_SECRET_KEY", saved.secret], ["NODE_ENV", saved.node], ["PUBLIC_API_HASH_SALT", saved.salt]] as const) {
+    for (const [k, v] of [["TURNSTILE_SECRET_KEY", saved.secret], ["NODE_ENV", saved.node], ["PUBLIC_API_HASH_SALT", saved.salt], ["PUBLIC_API_RESERVATION_REQUESTS_ENABLED", saved.gate]] as const) {
         if (v === undefined) delete env[k]; else env[k] = v;
     }
 });

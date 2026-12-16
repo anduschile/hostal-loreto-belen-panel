@@ -44,7 +44,7 @@ before(() => {
     mock.module("@supabase/ssr", { namedExports: { createServerClient: () => ({ auth: { getUser: async () => ({ data: { user: state.user }, error: null }) } }) } });
     mock.module(new URL("../src/lib/supabase/server.ts", import.meta.url).href, { namedExports: { createClient: () => fakeClient } });
 });
-beforeEach(() => { reset(); as(null); for (const k of ["LB_ICAL_SYNC", "ICAL_CRON_TOKEN", "CRON_SECRET", "ICAL_PUBLIC_BASE_URL"]) delete process.env[k]; });
+beforeEach(() => { reset(); as(null); for (const k of ["LB_ICAL_SYNC", "ICAL_CRON_TOKEN", "CRON_SECRET", "ICAL_PUBLIC_BASE_URL", "PUBLIC_API_RESERVATION_REQUESTS_ENABLED"]) delete process.env[k]; });
 
 const ON = () => { process.env.LB_ICAL_SYNC = "1"; };
 const ctx = (p: Record<string, string>) => ({ params: Promise.resolve(p) });
@@ -337,7 +337,7 @@ test("web pública: calendarios al día -> disponibilidad normal", async () => {
 });
 
 test("solicitud web: tipo con calendario desactualizado -> 503 y NO se crea la solicitud", async () => {
-    ON(); rpcData.hostal_public_create_request = CREATED;
+    ON(); process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED = "true"; rpcData.hostal_public_create_request = CREATED;
     tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: null }];
     tables.hostal_rooms = [{ id: 7, room_type: "doble" }];
     const r = await (await load("public/reservation-requests/route.ts")).POST(postReq());
@@ -347,7 +347,7 @@ test("solicitud web: tipo con calendario desactualizado -> 503 y NO se crea la s
 });
 
 test("solicitud web: calendarios al día -> se crea normalmente (201)", async () => {
-    ON(); rpcData.hostal_public_create_request = CREATED;
+    ON(); process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED = "true"; rpcData.hostal_public_create_request = CREATED;
     tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: FRESH }];
     const r = await (await load("public/reservation-requests/route.ts")).POST(postReq());
     assert.equal(r.status, 201);
