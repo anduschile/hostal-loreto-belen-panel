@@ -154,6 +154,12 @@ export default function ReservationFormModal({
     const [formExternalSupplierCostTotal, setFormExternalSupplierCostTotal] = useState("");
     const [formExternalNotes, setFormExternalNotes] = useState("");
 
+    // LB-TAR-01: tarifa pública (CLP, con IVA) por tipo de habitación, para sugerir el total
+    // de una reserva particular directa. Solo informativo en el cliente: el servidor vuelve a
+    // calcular y validar el precio al guardar (nunca confía en lo que mande el formulario).
+    const [publicRates, setPublicRates] = useState<Record<string, number | null> | null>(null);
+    const [priceOverrideReason, setPriceOverrideReason] = useState("");
+
     // --- COMPUTED ---
     const selectedCompanyData = useMemo(() => {
         if (!formCompanyId) return null;
@@ -174,6 +180,56 @@ export default function ReservationFormModal({
         return diff > 0 ? diff : null;
     }, [reservationToEdit]);
     const durationChanged = originalNights !== null && nights > 0 && nights !== originalNights;
+
+    // LB-TAR-01: solo se sugiere tarifa pública para una reserva NUEVA, particular, directa
+    // (internal, sin empresa, sin registrar manualmente como canal OTA). No aplica a ediciones
+    // (PANEL-54: el importe acordado no se recalcula) ni a convenios ni a Booking/Airbnb.
+    const isParticularDirectCreate =
+        !reservationToEdit &&
+        formFulfillmentType === "INTERNAL" &&
+        formBillingType === "particular" &&
+        !["booking", "airbnb", "expedia"].includes(formSource);
+
+    useEffect(() => {
+        if (!isOpen || !isParticularDirectCreate || publicRates) return;
+        (async () => {
+            try {
+                const res = await fetch("/api/public-rates");
+                const json = await res.json();
+                if (json?.ok) {
+                    const map: Record<string, number | null> = {};
+                    for (const t of Object.keys(json.data.rates)) map[t] = json.data.rates[t]?.nightly_rate_clp ?? null;
+                    setPublicRates(map);
+                }
+            } catch { /* informativo: si falla, el formulario sigue funcionando a mano */ }
+        })();
+    }, [isOpen, isParticularDirectCreate, publicRates]);
+
+    // Tarifa por noche: visible apenas se elige la habitación, SIN esperar a que haya fechas.
+    const selectedRoomRate = useMemo(() => {
+        if (!isParticularDirectCreate || !publicRates || !formRoomId) return null;
+        const room = rooms.find((r: any) => String(r.id) === String(formRoomId));
+        const rate = room ? publicRates[room.room_type] : null;
+        if (!room || !rate) return null;
+        return { room_type: room.room_type, nightly_rate_clp: rate };
+    }, [isParticularDirectCreate, publicRates, formRoomId, rooms]);
+
+    // Total: solo una vez que también hay fechas (noches > 0).
+    const suggestedPublicTotal = useMemo(() => {
+        if (!selectedRoomRate || nights <= 0) return null;
+        return { ...selectedRoomRate, nights, total_clp: selectedRoomRate.nightly_rate_clp * nights };
+    }, [selectedRoomRate, nights]);
+
+    // Autocompleta el total sugerido solo si el campo sigue vacío (no pisa un valor ya escrito).
+    useEffect(() => {
+        if (suggestedPublicTotal && (formTotalPrice === "" || formTotalPrice === "0")) {
+            setFormTotalPrice(String(suggestedPublicTotal.total_clp));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [suggestedPublicTotal]);
+
+    const priceDiffersFromPublicRate =
+        suggestedPublicTotal != null && Number(formTotalPrice) !== suggestedPublicTotal.total_clp;
 
     // Aviso de solapamiento: consulta con debounce cuando cambian habitación o fechas.
     // No bloquea el guardado; si la consulta falla, simplemente no se muestra nada.
@@ -639,6 +695,9 @@ export default function ReservationFormModal({
             check_out: formCheckOut,
             status: formStatus,
             total_price: Number(formTotalPrice) || 0,
+            // LB-TAR-01: solo tiene efecto si el servidor detecta una diferencia real con la
+            // tarifa pública Y quien guarda es superadmin; de lo contrario se ignora.
+            ...(isParticularDirectCreate && priceDiffersFromPublicRate && priceOverrideReason.trim() ? { price_override_reason: priceOverrideReason.trim() } : {}),
             notes: notesToSend || null,
             companions_json: formCompanions.length > 0 ? formCompanions : null,
             ...(!reservationToEdit && formStatus === "checked_out" && historicalReason.trim() ? { historical_entry: { reason: historicalReason.trim() } } : {}),
@@ -1067,6 +1126,14 @@ export default function ReservationFormModal({
                                                         </option>
                                                     ))}
                                                 </select>
+                                                {isParticularDirectCreate && selectedRoomRate && (
+                                                    <p className="mt-1 text-xs text-slate-500">
+                                                        Tarifa pública ({selectedRoomRate.room_type}): ${selectedRoomRate.nightly_rate_clp.toLocaleString("es-CL")} por noche (con IVA). El total se calcula al completar las fechas.
+                                                    </p>
+                                                )}
+                                                {isParticularDirectCreate && publicRates && formRoomId && !selectedRoomRate && (
+                                                    <p className="mt-1 text-xs text-amber-600">Sin tarifa pública configurada para este tipo de habitación.</p>
+                                                )}
                                             </>
                                         ) : (
                                             <>
@@ -1657,9 +1724,35 @@ export default function ReservationFormModal({
                                             required
                                             value={formTotalPrice}
                                             onChange={(e) => setFormTotalPrice(e.target.value)}
-                                            className="w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800"
+                                            readOnly={isParticularDirectCreate && !!suggestedPublicTotal && !isSuperadmin}
+                                            className={`w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800 ${isParticularDirectCreate && suggestedPublicTotal && !isSuperadmin ? "bg-slate-50 cursor-not-allowed" : ""}`}
                                             placeholder="$ 0"
                                         />
+                                        {isParticularDirectCreate && suggestedPublicTotal && !isSuperadmin && (
+                                            <p className="mt-1 text-xs text-slate-400">Tarifa pública fija: solo un superadmin puede autorizar un monto distinto.</p>
+                                        )}
+                                        {isParticularDirectCreate && suggestedPublicTotal && (
+                                            <p className="mt-1 text-xs text-slate-500">
+                                                Tarifa pública ({suggestedPublicTotal.room_type}): ${suggestedPublicTotal.nightly_rate_clp.toLocaleString("es-CL")} × {suggestedPublicTotal.nights} noche(s) = ${suggestedPublicTotal.total_clp.toLocaleString("es-CL")} (con IVA).
+                                            </p>
+                                        )}
+                                        {isParticularDirectCreate && publicRates && !suggestedPublicTotal && formRoomId && nights > 0 && (
+                                            <p className="mt-1 text-xs text-amber-600">Sin tarifa pública configurada para este tipo de habitación: el total se deja a ingreso manual.</p>
+                                        )}
+                                        {/* Solo superadmin puede llegar a esta diferencia: para recepción el campo es de solo lectura (arriba). */}
+                                        {isParticularDirectCreate && isSuperadmin && priceDiffersFromPublicRate && (
+                                            <div className="mt-2">
+                                                <label className="block text-xs font-bold text-amber-700 uppercase mb-1">Motivo de la excepción tarifaria (obligatorio para cobrar distinto a la tarifa pública)</label>
+                                                <input
+                                                    type="text"
+                                                    value={priceOverrideReason}
+                                                    onChange={(e) => setPriceOverrideReason(e.target.value)}
+                                                    className="w-full border border-amber-300 p-2 rounded text-sm"
+                                                    placeholder="Ej.: cortesía autorizada, promoción puntual…"
+                                                />
+                                                <p className="mt-1 text-xs text-amber-700">Sin motivo, el servidor igual guardará la tarifa pública (${suggestedPublicTotal?.total_clp.toLocaleString("es-CL")}).</p>
+                                            </div>
+                                        )}
                                     </div>
 
                                     <div>

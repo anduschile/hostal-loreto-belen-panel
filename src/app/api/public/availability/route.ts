@@ -3,6 +3,7 @@ import { jsonWithCors, preflightResponse } from "@/lib/public-api/cors";
 import { mapDbError } from "@/lib/public-api/errors";
 import { checkFreshness, isUncertain } from "@/lib/ical/guard";
 import { AvailabilityQuerySchema, issueFields, nightsBetween } from "@/lib/public-api/schema";
+import { getPublicRates } from "@/lib/public-rates/repository";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,12 +47,17 @@ export async function GET(req: Request) {
         const rows = (data ?? []) as { room_type: string; rooms_available: number; max_adults: number }[];
         // LB-35: si la ocupación importada de Booking/Airbnb no está verificada, no se afirma disponibilidad (verify=true).
         const fresh = await checkFreshness(createClient());
+        // WEB-67A Fase 4B: tarifa pública (CLP, con IVA) por tipo, si hay una configurada.
+        // Campo opcional y aditivo: un consumidor que no lo conozca sigue funcionando igual.
+        // Nunca es 0 como "tarifa real"; su ausencia (null) significa "sin tarifa configurada".
+        const rates = await getPublicRates().catch(() => null);
         const types = rows.map((r) => {
             const uncertain = isUncertain(fresh, r.room_type);
             return {
                 type: r.room_type,
                 available: !uncertain && Number(r.rooms_available) > 0,
                 max_guests: Number(r.max_adults),
+                nightly_rate_clp: rates?.[r.room_type as keyof typeof rates]?.nightly_rate_clp ?? null,
                 ...(uncertain ? { verify: true } : {}),
             };
         });

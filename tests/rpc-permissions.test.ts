@@ -83,6 +83,14 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
             continue;
         }
+        // LB-TAR-01/WEB-67A: repositorio de SERVIDOR de la tarifa pública (RPC propias
+        // hostal_public_rate_clp / hostal_admin_upsert_public_rate / hostal_admin_clear_public_rate,
+        // solo service_role; migración 20261216120000, no aplicada).
+        if (rel === "lib/public-rates/repository.ts") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
         // LB-35: sincronización iCal. db.ts crea el cliente de SERVIDOR; sync.ts lo recibe inyectado (RPC propias hostal_ical_*, solo service_role).
         if (rel === "lib/ical/db.ts") {
             assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);

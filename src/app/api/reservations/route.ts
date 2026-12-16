@@ -17,6 +17,7 @@ import { buildDatesEditNote, nightsBetweenISO } from "@/lib/reservations/move";
 import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "@/lib/docs/checkoutGuard";
 import { actorRef } from "@/lib/docs/actor";
 import { VERSION_CONFLICT_CODE, VERSION_CONFLICT_MESSAGE, VERSION_REQUIRED_CODE, isVersionConflict, parseExpectedVersion, sameVersion } from "@/lib/reservations/version";
+import { applyParticularPricing } from "@/lib/public-rates/applyParticularPricing";
 
 /** PANEL-55 C: 409 con código identificable; no se escribió nada. */
 function versionConflictResponse() {
@@ -103,6 +104,30 @@ export async function POST(req: Request) {
         const direct = guardCreateAsCheckedOut({ status: parsed.status, historicalEntry: body.historical_entry, checkOut: parsed.check_out });
         if ("body" in direct) return NextResponse.json(direct.body, { status: direct.status });
 
+        // LB-TAR-01: para una reserva particular directa (INTERNAL, sin empresa, sin bloqueo
+        // técnico), el total se recalcula y valida en servidor a partir de la tarifa pública
+        // vigente (nunca se confía en el total_price que mandó el cliente). Una excepción
+        // tarifaria solo la puede autorizar superadmin, y solo con motivo explícito.
+        const pricing = await applyParticularPricing({
+            roomId: parsed.room_id,
+            fulfillmentType: parsed.fulfillment_type,
+            companyId: parsed.company_id,
+            status: parsed.status,
+            source: parsed.source,
+            checkIn: parsed.check_in,
+            checkOut: parsed.check_out,
+            clientTotalPrice: parsed.total_price,
+            overrideAuthorized: auth.role === "superadmin",
+            overrideReason: typeof body.price_override_reason === "string" ? body.price_override_reason : null,
+        });
+        parsed.total_price = pricing.total_price ?? parsed.total_price;
+        if (pricing.info.applied && pricing.info.overridden) {
+            parsed.notes = appendNote(
+                parsed.notes,
+                `Excepción tarifaria autorizada por ${await actorRef(auth.user)}: ${body.price_override_reason} (tarifa pública ${pricing.info.room_type}: $${pricing.info.canonical_total_clp}, cobrado: $${parsed.total_price}).`
+            );
+        }
+
         const created = await createReservation(parsed, { overlapActor: "actor" in guard ? guard.actor : null });
         const histVerification = "reason" in direct && direct.reason ? await recordHistoricalCreate(created.id, direct.reason as string, () => actorRef(auth.user)) : null;
 
@@ -117,7 +142,7 @@ export async function POST(req: Request) {
             );
         }
 
-        return NextResponse.json({ ok: true, data: created, ...(histVerification && histVerification !== "registrado" ? { doc_verification: histVerification } : {}) });
+        return NextResponse.json({ ok: true, data: created, ...(histVerification && histVerification !== "registrado" ? { doc_verification: histVerification } : {}), ...(pricing.info.applied ? { public_rate_applied: pricing.info } : {}) });
     } catch (e: any) {
         // LB-37A: la base rechazó el cruce al escribir (otra operación ocupó la habitación después de la validación previa).
         const busy = overlapRejection(e) ?? originRejection(e);
