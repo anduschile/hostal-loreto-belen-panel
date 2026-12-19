@@ -22,7 +22,7 @@ test("PANEL-57B: tooltip compacto, ancho máximo 300 px, sin eventos de puntero"
     assert.match(src, /pointer-events-none/);
     for (const k of ["tooltip-codigo", "tooltip-huesped", "tooltip-estado", "tooltip-habitacion", "tooltip-importe"]) assert.ok(src.includes(k), k);
     const tooltip = src.split('data-testid="reservation-tooltip"')[1];
-    for (const prohibido of ["notes", "companions", "billing", "paymentMethod"]) assert.ok(!tooltip.includes(prohibido), `el tooltip no debe usar ${prohibido}`);
+    for (const prohibido of ["notes", "companions_json", "billing", "paymentMethod", "email", "phone"]) assert.ok(!tooltip.includes(prohibido), `el tooltip no debe usar ${prohibido}`);
 });
 
 test("PANEL-57B: aparece tras ~500 ms de hover estable y no durante un arrastre", () => {
@@ -49,7 +49,7 @@ test("PANEL-57B (causa raíz): el bloque arrastrable NO usa user-select:none (Ch
 
 test("PANEL-57B: datos del tooltip (solo lo esencial)", () => {
     const f = reservationTooltipFacts({ ...base, company_name: " ACME ", notes: "NOTA", companions: [1] } as any, "Hab 101");
-    assert.deepEqual(Object.keys(f).sort(), ["amount", "checkIn", "checkOut", "code", "company", "guest", "guests", "room", "status"]);
+    assert.deepEqual(Object.keys(f).sort(), ["amount", "checkIn", "checkOut", "code", "companionNames", "company", "guest", "guests", "room", "status", "unnamedCompanions"]);
     assert.equal(f.status, "Confirmada");
     assert.equal(f.company, "ACME");
     assert.equal(f.room, "Hab 101");
