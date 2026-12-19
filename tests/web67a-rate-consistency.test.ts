@@ -79,11 +79,40 @@ async function post(body: unknown) {
 test("tarifa aceptada correcta: crea la solicitud y devuelve el precio efectivamente congelado (no recalculado)", async () => {
     const r = await post(valid);
     assert.equal(r.status, 201);
+    assert.equal(r.json.reservation_id, 1);
+    assert.equal(r.json.code, "W20261220000001");
+    assert.equal(r.json.hold_expires_at, "2026-12-22T00:00:00.000Z");
     assert.equal(lastRpcArgs?.p_accepted_nightly_rate_clp, 108000);
     assert.equal(r.json.nightly_rate_clp, 108000);
     assert.equal(r.json.nights, 2);
     assert.equal(r.json.total_price_clp, 216000);
     assert.equal(emailCalls, 1);
+});
+
+test("contrato 201 con guarda cerrada y autorización testing: ID de la fila RPC en formato objeto", async () => {
+    const keys = ["PUBLIC_API_RESERVATION_REQUESTS_ENABLED", "VERCEL_ENV", "VERCEL_GIT_COMMIT_REF", "NEXT_PUBLIC_SUPABASE_URL", "LB_WEB67A_TEST_AUTH_TOKEN"];
+    const previous = keys.map(k => env[k]);
+    try {
+        delete env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED;
+        env.VERCEL_ENV = "preview";
+        env.VERCEL_GIT_COMMIT_REF = "panel-testing-webintegracion";
+        env.NEXT_PUBLIC_SUPABASE_URL = "https://fswcpfscdanufxqlubut.supabase.co";
+        env.LB_WEB67A_TEST_AUTH_TOKEN = "fixture-only-contract";
+        rpcImpl = () => ({ data: { out_reservation_id: 919, out_code: "LB-919", out_hold_expires_at: "2026-12-22T00:00:00Z", out_nightly_rate_clp: 108000, out_nights: 2, out_total_price_clp: 216000 }, error: null });
+        const { POST } = await import("../src/app/api/public/reservation-requests/route");
+        const response = await POST(new Request("http://x/api/public/reservation-requests", {
+            method: "POST", headers: { "x-lb-test-auth": "fixture-only-contract" }, body: JSON.stringify(valid),
+        }));
+        assert.equal(response.status, 201);
+        assert.deepEqual(await response.json(), {
+            reservation_id: 919, code: "LB-919", check_in: valid.check_in, check_out: valid.check_out,
+            room_type: "doble", hold_expires_at: "2026-12-22T00:00:00.000Z", nightly_rate_clp: 108000,
+            nights: 2, total_price_clp: 216000,
+        });
+        assert.equal(env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED, undefined);
+    } finally {
+        keys.forEach((k, i) => { if (previous[i] === undefined) delete env[k]; else env[k] = previous[i]; });
+    }
 });
 
 test("tarifa manipulada o modificada tras consultar disponibilidad (la base detecta RATE_CHANGED): 409 con la tarifa vigente, sin crear nada ni enviar correos", async () => {
@@ -189,10 +218,16 @@ test("reintento idempotente después de cambiar la tarifa: recupera el resultado
         data: [{ out_reservation_id: 7, out_code: "W-retry", out_hold_expires_at: "2026-12-22T00:00:00Z", out_nightly_rate_clp: 108000, out_nights: 2, out_total_price_clp: 216000 }],
         error: null,
     });
+    const original = await post({ ...valid, idempotency_key: key });
     const r = await post({ ...valid, idempotency_key: key, accepted_nightly_rate_clp: 999999 }); // valor aceptado irrelevante en un reintento
     assert.equal(r.status, 201);
+    assert.equal(r.json.reservation_id, 7);
+    assert.deepEqual(r.json, original.json);
+    assert.equal(lastRpcArgs?.p_idempotency_key, key);
     assert.equal(r.json.code, "W-retry");
+    assert.equal(r.json.hold_expires_at, "2026-12-22T00:00:00.000Z");
     assert.equal(r.json.nightly_rate_clp, 108000);
+    assert.equal(r.json.nights, 2);
     assert.equal(r.json.total_price_clp, 216000);
 });
 

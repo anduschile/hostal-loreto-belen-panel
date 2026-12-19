@@ -196,6 +196,7 @@ export async function POST(req: Request) {
 
         return jsonWithCors(
             {
+                reservation_id: row.out_reservation_id,
                 code: row.out_code,
                 check_in: d.check_in,
                 check_out: d.check_out,
