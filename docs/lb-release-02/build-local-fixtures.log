@@ -1,0 +1,140 @@
+
+> hostal-app@0.1.0 build
+> next build --webpack
+
+▲ Next.js 16.5.0 (webpack)
+✓ Running next.config.ts took 79ms
+
+⚠ The "middleware" file convention is deprecated. Please use "proxy" instead.
+
+  To migrate automatically, run:
+  npx @next/codemod@canary middleware-to-proxy .
+
+  Learn more: https://nextjs.org/docs/messages/middleware-to-proxy
+  Creating an optimized production build ...
+<w> [webpack.cache.PackFileCacheStrategy] Serializing big strings (102kiB) impacts deserialization performance (consider using Buffer instead and decode when needed)
+<w> [webpack.cache.PackFileCacheStrategy] Serializing big strings (250kiB) impacts deserialization performance (consider using Buffer instead and decode when needed)
+⚠ Compiled with warnings in 6.2s
+
+../hostal-app-int64/node_modules/@supabase/supabase-js/dist/index.mjs
+A Node.js API is used (process.version at line: 27) which is not supported in the Edge Runtime.
+Learn more: https://nextjs.org/docs/api-reference/edge-runtime
+
+Import trace for requested module:
+../hostal-app-int64/node_modules/@supabase/supabase-js/dist/index.mjs
+./src/lib/supabase/server.ts
+
+✓ Compiled successfully in 42s
+  Skipping validation of types
+  Finished TypeScript config validation in 7ms ...
+  Collecting page data using 3 workers ...
+  Generating static pages using 3 workers (0/24) ...
+  Generating static pages using 3 workers (6/24) 
+  Generating static pages using 3 workers (12/24) 
+  Generating static pages using 3 workers (18/24) 
+✓ Generating static pages using 3 workers (24/24) in 1422ms
+  Finalizing page optimization ...
+  Collecting build traces ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /api/calendar
+├ ƒ /api/companies
+├ ƒ /api/companies/[id]
+├ ƒ /api/companies/[id]/terms
+├ ƒ /api/companies/[id]/terms/incorporate
+├ ƒ /api/daybook
+├ ƒ /api/docs/control
+├ ƒ /api/guests
+├ ƒ /api/guests-log
+├ ƒ /api/guests/search
+├ ƒ /api/housekeeping
+├ ƒ /api/ical/calendars
+├ ƒ /api/ical/calendars/[id]
+├ ƒ /api/ical/calendars/[id]/sync
+├ ƒ /api/ical/conflicts
+├ ƒ /api/ical/review
+├ ƒ /api/ical/sync
+├ ƒ /api/me
+├ ƒ /api/meal-consumption/[id]
+├ ƒ /api/meal-services
+├ ƒ /api/meal-services/[id]
+├ ƒ /api/meal-services/[id]/consumption
+├ ƒ /api/meal-services/[id]/consumption/manual
+├ ƒ /api/meal-services/[id]/consumption/sync
+├ ƒ /api/menus
+├ ƒ /api/menus/[id]
+├ ƒ /api/menus/[id]/prices
+├ ƒ /api/menus/upload-photo
+├ ƒ /api/payments
+├ ƒ /api/public-rates
+├ ƒ /api/public/availability
+├ ƒ /api/public/health
+├ ƒ /api/public/ical-cron
+├ ƒ /api/public/ical/[token]
+├ ƒ /api/public/reservation-requests
+├ ƒ /api/quote-rates
+├ ƒ /api/quote-settings
+├ ƒ /api/quotes
+├ ƒ /api/quotes/[id]
+├ ƒ /api/quotes/[id]/pdf
+├ ƒ /api/quotes/[id]/send
+├ ƒ /api/quotes/context
+├ ƒ /api/reports/meal-services
+├ ƒ /api/reports/meal-services/export
+├ ƒ /api/reservations
+├ ƒ /api/reservations/[id]/documents
+├ ƒ /api/reservations/[id]/documents/company-change
+├ ƒ /api/reservations/[id]/documents/historical
+├ ƒ /api/reservations/[id]/documents/terms
+├ ƒ /api/reservations/[id]/documents/verify
+├ ƒ /api/reservations/[id]/invoice
+├ ƒ /api/reservations/[id]/move
+├ ƒ /api/reservations/[id]/send-confirmation
+├ ƒ /api/reservations/[id]/send-voucher
+├ ƒ /api/reservations/[id]/status
+├ ƒ /api/reservations/[id]/voucher
+├ ƒ /api/reservations/overlaps
+├ ƒ /api/rooms
+├ ƒ /api/rooms/status
+├ ƒ /api/stats/dashboard
+├ ƒ /api/users
+├ ƒ /api/users/[id]
+├ ○ /auditoria
+├ ○ /dashboard
+├ ○ /housekeeping
+├ ○ /login
+├ ○ /manifest.webmanifest
+├ ○ /pagos
+├ ƒ /panel
+├ ƒ /panel/auditoria
+├ ƒ /panel/calendario
+├ ƒ /panel/calendarios-externos
+├ ƒ /panel/cotizaciones
+├ ƒ /panel/cotizaciones/[id]
+├ ƒ /panel/cotizaciones/tarifas
+├ ƒ /panel/cotizaciones/tarifas-publicas
+├ ƒ /panel/dashboard
+├ ƒ /panel/documentos
+├ ƒ /panel/empresas
+├ ƒ /panel/habitaciones
+├ ƒ /panel/housekeeping
+├ ƒ /panel/huespedes
+├ ƒ /panel/libro-dia
+├ ƒ /panel/menus
+├ ƒ /panel/menus/programar
+├ ƒ /panel/pagos
+├ ƒ /panel/registro-huespedes
+├ ƒ /panel/reportes
+├ ƒ /panel/reservas
+├ ƒ /panel/usuarios
+├ ○ /reservas
+└ ○ /usuarios
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
