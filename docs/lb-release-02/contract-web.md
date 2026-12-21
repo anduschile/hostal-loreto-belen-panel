@@ -3,7 +3,7 @@
 21-dic-2026. Entrega compartida para revisión, sin autorización de emisión/POST/publicación.
 Leída sin modificar la propuesta de Claude en:
 `/mnt/d/2026/Paginas Webs 2026/loretobelen-web/loretobelen-web-67a/docs/2026-12-20_WEB_CLAUDE_WEB67A_CONECTIVIDAD_DIRECTA.md`.
-Antigravity incorporará ese informe al control compartido; PANEL no lo duplica ni cambia el worktree WEB.
+Antigravity incorporó posteriormente ese informe al control compartido en `LB-COORD-11`; PANEL no lo duplica ni cambia el worktree WEB. El contrato HMAC/cabecera de esa entrega sigue siendo una propuesta: esta variante debe ser confirmada por Claude/coordinador antes de ejecutarse.
 
 ## Acuerdo técnico propuesto por PANEL
 
@@ -42,4 +42,4 @@ Se reutiliza la opción WEB `VITE_TURNSTILE_SITEKEY` dedicada a preview-testing 
 5. Autorización nueva de emisión y un POST, José disponible para el desafío real, sin HAR ni impresión de secretos; registrar solo estados/horas/ID sintético/código/resultado CORS. La autorización de 6G está agotada.
 6. Cierre: deshabilitar la excepción, mantener guarda general cerrada, preservar el slot consumido para impedir reemisión accidental; limpiar solamente los IDs propios tras verificar dependencias y restaurar alias/configuración tokenless autorizados. Retirar los deployments/configuraciones temporales que correspondan, sin afectar producción ni trabajo ajeno. Si falla/expira, no renovar la capacidad sin nuevo permiso.
 
-El código falla cerrado ante ausencia o discrepancia de Preview, rama exacta, host PANEL, Supabase testing, correos/OTA off, secreto Turnstile y guarda comercial cerrada. No depende solo de Origin/CORS: el secreto opaco y el estado transaccional del servidor son la autorización. No se publicó/configuró/emitiό ninguna capacidad real ni se efectuó POST remoto en esta tarea.
+El código falla cerrado ante ausencia o discrepancia de Preview, rama exacta, host PANEL, Supabase testing, correos/OTA off, secreto Turnstile y guarda comercial cerrada. No depende solo de Origin/CORS: el secreto opaco y el estado transaccional del servidor son la autorización. No se publicó/configuró/emitió ninguna capacidad real ni se efectuó POST remoto en esta tarea.
