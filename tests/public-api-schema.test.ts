@@ -17,6 +17,7 @@ const valid = {
     children: 1,
     full_name: "Ana Pérez",
     email: "ana@example.com",
+    accepted_nightly_rate_clp: 108000,
 };
 
 test("solicitud válida se acepta y se normaliza", () => {
@@ -116,4 +117,14 @@ test("idempotency_key es opcional, se normaliza y admite hasta 64 caracteres", (
     assert.equal(ReservationRequestSchema.safeParse({ ...valid, idempotency_key: ` ${k} ` }).data?.idempotency_key, k);
     assert.ok(ReservationRequestSchema.safeParse({ ...valid, idempotency_key: "k".repeat(64) }).success);
     assert.equal(ReservationRequestSchema.safeParse({ ...valid, idempotency_key: "k".repeat(65) }).success, false);
+});
+
+test("WEB-67A Fase 5D: accepted_nightly_rate_clp es obligatorio, entero y positivo (declaración, no fuente de precio)", () => {
+    const { accepted_nightly_rate_clp: _x, ...sinTarifa } = valid;
+    assert.equal(ReservationRequestSchema.safeParse(sinTarifa).success, false);
+    for (const bad of [0, -108000, 108000.5, "108000", null]) {
+        assert.equal(ReservationRequestSchema.safeParse({ ...valid, accepted_nightly_rate_clp: bad }).success, false, String(bad));
+    }
+    assert.ok(ReservationRequestSchema.safeParse({ ...valid, accepted_nightly_rate_clp: 1 }).success);
+    assert.equal(ReservationRequestSchema.safeParse(valid).data?.accepted_nightly_rate_clp, 108000);
 });

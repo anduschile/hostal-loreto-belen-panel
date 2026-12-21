@@ -59,6 +59,10 @@ export const ReservationRequestSchema = z
             .string()
             .transform((s) => s.trim().toLowerCase())
             .pipe(z.enum(ROOM_TYPES)),
+        // WEB-67A Fase 5D: declaración de aceptación de la tarifa por noche (CLP, IVA incluido)
+        // que el cliente mostró en pantalla. Nunca es una fuente autorizada de precios: el
+        // servidor siempre la contrasta contra la tarifa vigente antes de crear nada.
+        accepted_nightly_rate_clp: z.number().int().positive(),
         adults: z.number().int().min(1).max(6),
         children: z.number().int().min(0).max(6).default(0),
         full_name: text(3, 120),

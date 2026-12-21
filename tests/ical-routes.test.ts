@@ -44,7 +44,7 @@ before(() => {
     mock.module("@supabase/ssr", { namedExports: { createServerClient: () => ({ auth: { getUser: async () => ({ data: { user: state.user }, error: null }) } }) } });
     mock.module(new URL("../src/lib/supabase/server.ts", import.meta.url).href, { namedExports: { createClient: () => fakeClient } });
 });
-beforeEach(() => { reset(); as(null); for (const k of ["LB_ICAL_SYNC", "ICAL_CRON_TOKEN", "CRON_SECRET", "ICAL_PUBLIC_BASE_URL"]) delete process.env[k]; });
+beforeEach(() => { reset(); as(null); for (const k of ["LB_ICAL_SYNC", "ICAL_CRON_TOKEN", "CRON_SECRET", "ICAL_PUBLIC_BASE_URL", "PUBLIC_API_RESERVATION_REQUESTS_ENABLED"]) delete process.env[k]; });
 
 const ON = () => { process.env.LB_ICAL_SYNC = "1"; };
 const ctx = (p: Record<string, string>) => ({ params: Promise.resolve(p) });
@@ -310,7 +310,7 @@ const AVAIL = [{ room_type: "doble", rooms_available: 2, max_adults: 3 }, { room
 const FRESH = new Date(Date.now() - 10 * 60_000).toISOString();
 const STALE = new Date(Date.now() - 6 * 3_600_000).toISOString();
 const availReq = () => new Request("https://hostal.example.invalid/api/public/availability?check_in=2027-02-10&check_out=2027-02-12");
-const reqBody = { check_in: "2027-02-10", check_out: "2027-02-12", room_type: "doble", adults: 2, children: 0, full_name: "Persona Ficticia", email: "ficticia@example.invalid" };
+const reqBody = { check_in: "2027-02-10", check_out: "2027-02-12", room_type: "doble", adults: 2, children: 0, full_name: "Persona Ficticia", email: "ficticia@example.invalid", accepted_nightly_rate_clp: 108000 };
 const postReq = () => new Request("https://hostal.example.invalid/api/public/reservation-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reqBody) });
 const CREATED = { data: [{ out_reservation_id: 1, out_code: "W1", out_hold_expires_at: new Date(Date.now() + 3_600_000).toISOString() }], error: null };
 
@@ -337,7 +337,7 @@ test("web pública: calendarios al día -> disponibilidad normal", async () => {
 });
 
 test("solicitud web: tipo con calendario desactualizado -> 503 y NO se crea la solicitud", async () => {
-    ON(); rpcData.hostal_public_create_request = CREATED;
+    ON(); process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED = "true"; rpcData.hostal_public_create_request = CREATED;
     tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: null }];
     tables.hostal_rooms = [{ id: 7, room_type: "doble" }];
     const r = await (await load("public/reservation-requests/route.ts")).POST(postReq());
@@ -347,7 +347,7 @@ test("solicitud web: tipo con calendario desactualizado -> 503 y NO se crea la s
 });
 
 test("solicitud web: calendarios al día -> se crea normalmente (201)", async () => {
-    ON(); rpcData.hostal_public_create_request = CREATED;
+    ON(); process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED = "true"; rpcData.hostal_public_create_request = CREATED;
     tables.hostal_ical_calendars = [{ room_id: 7, last_success_at: FRESH }];
     const r = await (await load("public/reservation-requests/route.ts")).POST(postReq());
     assert.equal(r.status, 201);

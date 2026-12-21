@@ -83,6 +83,16 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
             continue;
         }
+        // LB-TAR-01/WEB-67A: repositorio de SERVIDOR de la tarifa pública (RPC propias
+        // hostal_public_rate_clp / hostal_admin_upsert_public_rate / hostal_admin_clear_public_rate,
+        // solo service_role; migración 20261216120000, APLICADA en testing el 16-12-2026 —
+        // confirmado vía Fase 5F — más la incremental 20261216210000 que agrega el candado por
+        // tipo sobre las funciones administrativas, también autorizada en Fase 5F).
+        if (rel === "lib/public-rates/repository.ts") {
+            assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
         // LB-35: sincronización iCal. db.ts crea el cliente de SERVIDOR; sync.ts lo recibe inyectado (RPC propias hostal_ical_*, solo service_role).
         if (rel === "lib/ical/db.ts") {
             assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
@@ -118,15 +128,21 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
 });
 
 test("los parámetros que envía la API coinciden con la firma de la función versionada", () => {
-    const def = read("supabase/migrations/20261125_idempotencia_solicitudes_web.sql");
+    // WEB-67A Fase 5D agregó p_accepted_nightly_rate_clp (13º parámetro) a la firma de
+    // 20261216220000 (renombrada en Fase 5F desde 20261216140000 para ordenar después de las
+    // migraciones ya aplicadas en testing), que supera a 20261216130000 — ESA SÍ está aplicada
+    // en testing (confirmado 16-12-2026) — y a la base 20261125; como en LB-37/PANEL-55A, la
+    // vigente para este chequeo es la última.
+    const def = read("supabase/migrations/20261216220000_web67a_fase5d_5e_tarifa_congelada.sql");
     const sig = def.match(/create or replace function public\.hostal_public_create_request\(([\s\S]*?)\)\s*returns/i)![1];
     const declared = [...sig.matchAll(/^\s*(p_\w+)\s+(\w+)/gm)].map((m) => m[1]).sort();
     const route = read("src/app/api/public/reservation-requests/route.ts");
     const call = route.match(/rpc\("hostal_public_create_request",\s*\{([\s\S]*?)\}\)/)![1];
     const sent = [...call.matchAll(/(p_\w+):/g)].map((m) => m[1]).sort();
     assert.deepEqual(sent, declared);
-    // Y los tipos de la migración de permisos corresponden a esos 12 parámetros.
-    assert.equal(declared.length, 12);
+    assert.equal(declared.length, 13);
+    // La firma revocada para public/anon/authenticated (SEG-01/H-01) sigue siendo la de 12
+    // parámetros: es la que está vigente hoy en Supabase; esta migración aún no se aplicó.
     assert.equal(SIG.split("(")[1].split(",").length, 12);
 });
 

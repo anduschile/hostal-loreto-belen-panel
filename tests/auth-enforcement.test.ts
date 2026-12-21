@@ -195,6 +195,9 @@ const EXPECT: Record<string, string> = {
     "PUT rooms": "rooms:write",
     "PATCH rooms": "rooms:status",
     "POST rooms/status": "rooms:status",
+    "GET public-rates": "publicrates:read",
+    "PUT public-rates": "publicrates:write",
+    "DELETE public-rates": "publicrates:write",
     "GET stats/dashboard": "dashboard:read",
     "GET users": "users:admin",
     "POST users": "users:admin",
@@ -309,7 +312,7 @@ test("housekeeping: SOLO /api/housekeeping (GET y POST); todo lo demás es 403",
 });
 
 test("recepción conserva todo lo operativo; solo pierde lo administrativo que ya tenía vedado", async () => {
-    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin"]); // las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera
+    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin", "publicrates:write"]); // las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera; publicrates:write es NUEVA (LB-TAR-01)
     for (const [key, perm] of Object.entries(EXPECT)) {
         const { can } = await import("../src/lib/auth/permissions");
         assert.equal(can("recepcion", perm), !admin.has(perm), key);
