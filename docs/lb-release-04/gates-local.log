@@ -1,0 +1,181 @@
+TAP version 13
+# [public-api][test-auth] solicitud de prueba automatizada autorizada en testing (interruptor comercial sigue cerrado).
+# (node:12079) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: variable ausente: bloqueado con 503, sin tocar Supabase
+ok 1 - variable ausente: bloqueado con 503, sin tocar Supabase
+  ---
+  duration_ms: 2301.117244
+  type: 'test'
+  ...
+# Subtest: variable vacía ("") bloqueada
+ok 2 - variable vacía ("") bloqueada
+  ---
+  duration_ms: 9.458189
+  type: 'test'
+  ...
+# Subtest: variable "false" bloqueada
+ok 3 - variable "false" bloqueada
+  ---
+  duration_ms: 9.04739
+  type: 'test'
+  ...
+# Subtest: valores inválidos (True, 1, mayúsculas, espacios) bloqueados: solo el literal exacto "true" habilita
+ok 4 - valores inválidos (True, 1, mayúsculas, espacios) bloqueados: solo el literal exacto "true" habilita
+  ---
+  duration_ms: 14.11234
+  type: 'test'
+  ...
+# Subtest: variable "true": continúa hacia las validaciones existentes (no se corta en la guarda)
+ok 5 - variable "true": continúa hacia las validaciones existentes (no se corta en la guarda)
+  ---
+  duration_ms: 32.699019
+  type: 'test'
+  ...
+# Subtest: CORS se mantiene con la guarda activa (503 incluye encabezados CORS para origen permitido)
+ok 6 - CORS se mantiene con la guarda activa (503 incluye encabezados CORS para origen permitido)
+  ---
+  duration_ms: 3.264047
+  type: 'test'
+  ...
+# Subtest: OPTIONS no se ve afectado por la guarda (preflight sigue respondiendo)
+ok 7 - OPTIONS no se ve afectado por la guarda (preflight sigue respondiendo)
+  ---
+  duration_ms: 4.354671
+  type: 'test'
+  ...
+# Subtest: con la guarda comercial cerrada y SIN autorización de pruebas: sigue bloqueado (503), sin tocar Supabase
+ok 8 - con la guarda comercial cerrada y SIN autorización de pruebas: sigue bloqueado (503), sin tocar Supabase
+  ---
+  duration_ms: 5.268243
+  type: 'test'
+  ...
+# Subtest: con la guarda comercial cerrada y autorización de pruebas VÁLIDA (Preview real: NODE_ENV=production, VERCEL_ENV=preview, rama correcta): llega a las validaciones normales, nunca habilita el interruptor comercial
+ok 9 - con la guarda comercial cerrada y autorización de pruebas VÁLIDA (Preview real: NODE_ENV=production, VERCEL_ENV=preview, rama correcta): llega a las validaciones normales, nunca habilita el interruptor comercial
+  ---
+  duration_ms: 18.89179
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas con secreto incorrecto: sigue bloqueado (503), sin tocar Supabase
+ok 10 - autorización de pruebas con secreto incorrecto: sigue bloqueado (503), sin tocar Supabase
+  ---
+  duration_ms: 12.025545
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas sin VERCEL_ENV=preview (p. ej. producción real): bloqueado aunque el resto, incluido NODE_ENV, esté como en un Preview válido
+ok 11 - autorización de pruebas sin VERCEL_ENV=preview (p. ej. producción real): bloqueado aunque el resto, incluido NODE_ENV, esté como en un Preview válido
+  ---
+  duration_ms: 3.546869
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas con destino de Supabase de producción: bloqueado aunque el secreto y VERCEL_ENV=preview sean correctos
+ok 12 - autorización de pruebas con destino de Supabase de producción: bloqueado aunque el secreto y VERCEL_ENV=preview sean correctos
+  ---
+  duration_ms: 4.333121
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas con rama de Git incorrecta (cuando VERCEL_GIT_COMMIT_REF está disponible): bloqueado
+ok 13 - autorización de pruebas con rama de Git incorrecta (cuando VERCEL_GIT_COMMIT_REF está disponible): bloqueado
+  ---
+  duration_ms: 6.079392
+  type: 'test'
+  ...
+# Subtest: con la guarda comercial YA habilitada ("true"): la autorización de pruebas es irrelevante, el flujo normal sigue igual
+ok 14 - con la guarda comercial YA habilitada ("true"): la autorización de pruebas es irrelevante, el flujo normal sigue igual
+  ---
+  duration_ms: 6.510167
+  type: 'test'
+  ...
+# Subtest: configuración válida de un Preview real (NODE_ENV=production, VERCEL_ENV=preview, rama correcta): autorizado
+ok 15 - configuración válida de un Preview real (NODE_ENV=production, VERCEL_ENV=preview, rama correcta): autorizado
+  ---
+  duration_ms: 88.357717
+  type: 'test'
+  ...
+# Subtest: sin VERCEL_GIT_COMMIT_REF disponible (no confiable en este runtime): autorizado igual, esa capa simplemente no se aplica
+ok 16 - sin VERCEL_GIT_COMMIT_REF disponible (no confiable en este runtime): autorizado igual, esa capa simplemente no se aplica
+  ---
+  duration_ms: 1.189245
+  type: 'test'
+  ...
+# Subtest: secreto ausente (encabezado no enviado): no autorizado, falla cerrado
+ok 17 - secreto ausente (encabezado no enviado): no autorizado, falla cerrado
+  ---
+  duration_ms: 1.284033
+  type: 'test'
+  ...
+# Subtest: secreto incorrecto: no autorizado
+ok 18 - secreto incorrecto: no autorizado
+  ---
+  duration_ms: 5.258295
+  type: 'test'
+  ...
+# Subtest: secreto correcto pero de longitud distinta al configurado: no autorizado (sin lanzar por longitud distinta)
+ok 19 - secreto correcto pero de longitud distinta al configurado: no autorizado (sin lanzar por longitud distinta)
+  ---
+  duration_ms: 1.191022
+  type: 'test'
+  ...
+# Subtest: configuración incompleta: variable de entorno del secreto ausente
+ok 20 - configuración incompleta: variable de entorno del secreto ausente
+  ---
+  duration_ms: 0.911463
+  type: 'test'
+  ...
+# Subtest: configuración incompleta: variable de entorno del secreto vacía
+ok 21 - configuración incompleta: variable de entorno del secreto vacía
+  ---
+  duration_ms: 1.186206
+  type: 'test'
+  ...
+# Subtest: intento de uso en producción (VERCEL_ENV=production): bloquea aunque NODE_ENV y todo lo demás estén como en un Preview válido
+ok 22 - intento de uso en producción (VERCEL_ENV=production): bloquea aunque NODE_ENV y todo lo demás estén como en un Preview válido
+  ---
+  duration_ms: 0.970372
+  type: 'test'
+  ...
+# Subtest: VERCEL_ENV=development: no autorizado (no es el entorno remoto esperado)
+ok 23 - VERCEL_ENV=development: no autorizado (no es el entorno remoto esperado)
+  ---
+  duration_ms: 1.487479
+  type: 'test'
+  ...
+# Subtest: VERCEL_ENV ausente (ejecución puramente local, fuera de Vercel): no autorizado — este mecanismo es exclusivo del entorno remoto de testing
+ok 24 - VERCEL_ENV ausente (ejecución puramente local, fuera de Vercel): no autorizado — este mecanismo es exclusivo del entorno remoto de testing
+  ---
+  duration_ms: 1.123014
+  type: 'test'
+  ...
+# Subtest: NODE_ENV ya NO es un indicador: aunque sea "development" o esté ausente, con VERCEL_ENV=preview correcto sigue autorizado
+ok 25 - NODE_ENV ya NO es un indicador: aunque sea "development" o esté ausente, con VERCEL_ENV=preview correcto sigue autorizado
+  ---
+  duration_ms: 1.222437
+  type: 'test'
+  ...
+# Subtest: rama de Git distinta a la autorizada (cuando SÍ está disponible): no autorizado
+ok 26 - rama de Git distinta a la autorizada (cuando SÍ está disponible): no autorizado
+  ---
+  duration_ms: 1.053285
+  type: 'test'
+  ...
+# Subtest: destino de Supabase incorrecto (apunta al proyecto de producción): no autorizado aunque el secreto sea correcto
+ok 27 - destino de Supabase incorrecto (apunta al proyecto de producción): no autorizado aunque el secreto sea correcto
+  ---
+  duration_ms: 0.741499
+  type: 'test'
+  ...
+# Subtest: destino de Supabase ausente o malformado: no autorizado (ambigüedad = cerrado)
+ok 28 - destino de Supabase ausente o malformado: no autorizado (ambigüedad = cerrado)
+  ---
+  duration_ms: 1.004385
+  type: 'test'
+  ...
+1..28
+# tests 28
+# suites 0
+# pass 28
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3174.80064
