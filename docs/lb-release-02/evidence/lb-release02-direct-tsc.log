@@ -1,0 +1,11 @@
+scripts/execute-corrections.ts(82,25): error TS2339: Property 'nombre' does not exist on type '{ nombre: any; }[]'.
+scripts/execute-corrections.ts(96,81): error TS2339: Property 'nombre' does not exist on type '{ nombre: any; }[]'.
+src/app/api/reports/meal-services/export/route.ts(106,48): error TS2322: Type '"center"' is not assignable to type '"justify" | "bottom" | "top" | "middle" | "distributed"'.
+src/components/menus/MenuPriceManager.tsx(157,17): error TS2322: Type '"cena" | "almuerzo"' is not assignable to type '"almuerzo"'.
+  Type '"cena"' is not assignable to type '"almuerzo"'.
+src/components/menus/WhatsappPreviewModal.tsx(24,48): error TS2503: Cannot find namespace 'JSX'.
+src/components/reservations/ReservationFormModal.tsx(743,13): error TS1117: An object literal cannot have multiple properties with the same name.
+src/components/reservations/ReservationFormModal.tsx(744,13): error TS1117: An object literal cannot have multiple properties with the same name.
+src/components/reservations/ReservationFormModal.tsx(745,13): error TS1117: An object literal cannot have multiple properties with the same name.
+src/lib/data/payments.ts(199,5): error TS2322: Type '"pendiente"' is not assignable to type 'PaymentMethod'.
+src/lib/data/payments.ts(227,5): error TS2322: Type '"pendiente"' is not assignable to type 'PaymentMethod'.

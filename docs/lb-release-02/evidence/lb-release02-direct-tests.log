@@ -1,0 +1,238 @@
+TAP version 13
+# [public-api] Turnstile rechazó el token: invalid-input-response
+# (node:4406) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: isolation: every configuration gate is mandatory; production/foreign DB/branch/host cannot authorize
+ok 1 - isolation: every configuration gate is mandatory; production/foreign DB/branch/host cannot authorize
+  ---
+  duration_ms: 70.848562
+  type: 'test'
+  ...
+# Subtest: exact request binding includes identity, rate, idempotency and optional-field presence; key order is irrelevant
+ok 2 - exact request binding includes identity, rate, idempotency and optional-field presence; key order is irrelevant
+  ---
+  duration_ms: 12.175843
+  type: 'test'
+  ...
+# Subtest: issuance uses hashes only in DB and server expiry, never sends raw capability; TTL <= 300
+ok 3 - issuance uses hashes only in DB and server expiry, never sends raw capability; TTL <= 300
+  ---
+  duration_ms: 4.789156
+  type: 'test'
+  ...
+# Subtest: failed issuance, malformed credential and DB consume errors fail closed
+ok 4 - failed issuance, malformed credential and DB consume errors fail closed
+  ---
+  duration_ms: 4.515121
+  type: 'test'
+  ...
+# Subtest: commercial guard remains closed for browsers without the capability, before any DB/network
+ok 5 - commercial guard remains closed for browsers without the capability, before any DB/network
+  ---
+  duration_ms: 38.019731
+  type: 'test'
+  ...
+# Subtest: single exact capability reaches normal Turnstile/RPC and is rejected on replay
+ok 6 - single exact capability reaches normal Turnstile/RPC and is rejected on replay
+  ---
+  duration_ms: 18.872751
+  type: 'test'
+  ...
+# Subtest: unknown/consumed/expired grant is denied before challenge/RPC
+ok 7 - unknown/consumed/expired grant is denied before challenge/RPC
+  ---
+  duration_ms: 5.735435
+  type: 'test'
+  ...
+# Subtest: failed Turnstile burns the grant; no downstream write and no automatic retry
+ok 8 - failed Turnstile burns the grant; no downstream write and no automatic retry
+  ---
+  duration_ms: 12.455956
+  type: 'test'
+  ...
+# Subtest: real Turnstile path requires the exact WEB hostname; dummy/foreign success is insufficient
+ok 9 - real Turnstile path requires the exact WEB hostname; dummy/foreign success is insufficient
+  ---
+  duration_ms: 3.821087
+  type: 'test'
+  ...
+# Subtest: exact origin preflight allows only Content-Type and the capability header; no legacy secret, wildcard or credentials
+ok 10 - exact origin preflight allows only Content-Type and the capability header; no legacy secret, wildcard or credentials
+  ---
+  duration_ms: 3.45948
+  type: 'test'
+  ...
+# Subtest: production guard cannot be bypassed even if feature and commercial flag are accidentally enabled
+ok 11 - production guard cannot be bypassed even if feature and commercial flag are accidentally enabled
+  ---
+  duration_ms: 2.712229
+  type: 'test'
+  ...
+# Subtest: private issuer rejects cross-origin/production and requires an active superadmin
+ok 12 - private issuer rejects cross-origin/production and requires an active superadmin
+  ---
+  duration_ms: 36.638354
+  type: 'test'
+  ...
+# [public-api][test-auth] solicitud de prueba automatizada autorizada en testing (interruptor comercial sigue cerrado).
+# (node:4412) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: variable ausente: bloqueado con 503, sin tocar Supabase
+ok 13 - variable ausente: bloqueado con 503, sin tocar Supabase
+  ---
+  duration_ms: 1177.500828
+  type: 'test'
+  ...
+# Subtest: variable vacía ("") bloqueada
+ok 14 - variable vacía ("") bloqueada
+  ---
+  duration_ms: 4.206166
+  type: 'test'
+  ...
+# Subtest: variable "false" bloqueada
+ok 15 - variable "false" bloqueada
+  ---
+  duration_ms: 3.411836
+  type: 'test'
+  ...
+# Subtest: valores inválidos (True, 1, mayúsculas, espacios) bloqueados: solo el literal exacto "true" habilita
+ok 16 - valores inválidos (True, 1, mayúsculas, espacios) bloqueados: solo el literal exacto "true" habilita
+  ---
+  duration_ms: 7.040065
+  type: 'test'
+  ...
+# Subtest: variable "true": continúa hacia las validaciones existentes (no se corta en la guarda)
+ok 17 - variable "true": continúa hacia las validaciones existentes (no se corta en la guarda)
+  ---
+  duration_ms: 9.130441
+  type: 'test'
+  ...
+# Subtest: CORS se mantiene con la guarda activa (503 incluye encabezados CORS para origen permitido)
+ok 18 - CORS se mantiene con la guarda activa (503 incluye encabezados CORS para origen permitido)
+  ---
+  duration_ms: 2.701797
+  type: 'test'
+  ...
+# Subtest: OPTIONS no se ve afectado por la guarda (preflight sigue respondiendo)
+ok 19 - OPTIONS no se ve afectado por la guarda (preflight sigue respondiendo)
+  ---
+  duration_ms: 2.599688
+  type: 'test'
+  ...
+# Subtest: con la guarda comercial cerrada y SIN autorización de pruebas: sigue bloqueado (503), sin tocar Supabase
+ok 20 - con la guarda comercial cerrada y SIN autorización de pruebas: sigue bloqueado (503), sin tocar Supabase
+  ---
+  duration_ms: 3.819405
+  type: 'test'
+  ...
+# Subtest: con la guarda comercial cerrada y autorización de pruebas VÁLIDA (Preview real: NODE_ENV=production, VERCEL_ENV=preview, rama correcta): llega a las validaciones normales, nunca habilita el interruptor comercial
+ok 21 - con la guarda comercial cerrada y autorización de pruebas VÁLIDA (Preview real: NODE_ENV=production, VERCEL_ENV=preview, rama correcta): llega a las validaciones normales, nunca habilita el interruptor comercial
+  ---
+  duration_ms: 6.263035
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas con secreto incorrecto: sigue bloqueado (503), sin tocar Supabase
+ok 22 - autorización de pruebas con secreto incorrecto: sigue bloqueado (503), sin tocar Supabase
+  ---
+  duration_ms: 3.00376
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas sin VERCEL_ENV=preview (p. ej. producción real): bloqueado aunque el resto, incluido NODE_ENV, esté como en un Preview válido
+ok 23 - autorización de pruebas sin VERCEL_ENV=preview (p. ej. producción real): bloqueado aunque el resto, incluido NODE_ENV, esté como en un Preview válido
+  ---
+  duration_ms: 4.369443
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas con destino de Supabase de producción: bloqueado aunque el secreto y VERCEL_ENV=preview sean correctos
+ok 24 - autorización de pruebas con destino de Supabase de producción: bloqueado aunque el secreto y VERCEL_ENV=preview sean correctos
+  ---
+  duration_ms: 3.513885
+  type: 'test'
+  ...
+# Subtest: autorización de pruebas con rama de Git incorrecta (cuando VERCEL_GIT_COMMIT_REF está disponible): bloqueado
+ok 25 - autorización de pruebas con rama de Git incorrecta (cuando VERCEL_GIT_COMMIT_REF está disponible): bloqueado
+  ---
+  duration_ms: 5.901136
+  type: 'test'
+  ...
+# Subtest: con la guarda comercial YA habilitada ("true"): la autorización de pruebas es irrelevante, el flujo normal sigue igual
+ok 26 - con la guarda comercial YA habilitada ("true"): la autorización de pruebas es irrelevante, el flujo normal sigue igual
+  ---
+  duration_ms: 3.886119
+  type: 'test'
+  ...
+# Subtest: token válido: crea la solicitud y envía secret, response y remoteip a Cloudflare
+ok 27 - token válido: crea la solicitud y envía secret, response y remoteip a Cloudflare
+  ---
+  duration_ms: 1334.689938
+  type: 'test'
+  ...
+# Subtest: token ausente o vacío: 400 verificacion_requerida, sin llamar a Cloudflare ni a la base
+ok 28 - token ausente o vacío: 400 verificacion_requerida, sin llamar a Cloudflare ni a la base
+  ---
+  duration_ms: 23.510605
+  type: 'test'
+  ...
+# Subtest: token rechazado: 400 verificacion_fallida y no toca la base
+ok 29 - token rechazado: 400 verificacion_fallida y no toca la base
+  ---
+  duration_ms: 4.185777
+  type: 'test'
+  ...
+# Subtest: Cloudflare caído (error de red o HTTP 500): 503 verificacion_no_disponible
+ok 30 - Cloudflare caído (error de red o HTTP 500): 503 verificacion_no_disponible
+  ---
+  duration_ms: 7.600282
+  type: 'test'
+  ...
+# Subtest: timeout: la consulta se aborta (plazo de 5 s) y responde 503
+ok 31 - timeout: la consulta se aborta (plazo de 5 s) y responde 503
+  ---
+  duration_ms: 28.066126
+  type: 'test'
+  ...
+# Subtest: honeypot: respuesta falsa 201 sin llamar a Cloudflare ni a la base
+ok 32 - honeypot: respuesta falsa 201 sin llamar a Cloudflare ni a la base
+  ---
+  duration_ms: 4.342218
+  type: 'test'
+  ...
+# Subtest: campos inválidos: 400 solicitud_invalida sin llamar a Cloudflare
+ok 33 - campos inválidos: 400 solicitud_invalida sin llamar a Cloudflare
+  ---
+  duration_ms: 3.881131
+  type: 'test'
+  ...
+# Subtest: secreto ausente en production: 500 error_interno, sin llamar a Cloudflare ni a la base
+ok 34 - secreto ausente en production: 500 error_interno, sin llamar a Cloudflare ni a la base
+  ---
+  duration_ms: 3.145942
+  type: 'test'
+  ...
+# Subtest: secreto ausente fuera de production: se omite la verificación (solo desarrollo)
+ok 35 - secreto ausente fuera de production: se omite la verificación (solo desarrollo)
+  ---
+  duration_ms: 4.122894
+  type: 'test'
+  ...
+# Subtest: el secreto nunca aparece en respuestas ni en logs
+ok 36 - el secreto nunca aparece en respuestas ni en logs
+  ---
+  duration_ms: 4.803108
+  type: 'test'
+  ...
+# Subtest: idempotency_key del body se reenvía al RPC como p_idempotency_key; sin clave va null
+ok 37 - idempotency_key del body se reenvía al RPC como p_idempotency_key; sin clave va null
+  ---
+  duration_ms: 16.037173
+  type: 'test'
+  ...
+1..37
+# tests 37
+# suites 0
+# pass 37
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3071.600459

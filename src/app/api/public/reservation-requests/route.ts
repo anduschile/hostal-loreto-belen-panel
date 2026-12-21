@@ -8,6 +8,7 @@ import { getTurnstileSecret, verifyTurnstile } from "@/lib/public-api/turnstile"
 import { checkFreshness, isUncertain } from "@/lib/ical/guard";
 import { HOLD_HOURS, issueFields, ReservationRequestSchema } from "@/lib/public-api/schema";
 import { checkTestAutomationAuthorization } from "@/lib/public-api/testAuth";
+import { DIRECT_TEST, directTestCandidate, consumeDirectAuthorization, directPreflight, directCors } from "@/lib/public-api/directTest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,10 @@ export const dynamic = "force-dynamic";
 const MAX_BODY_CHARS = 8_000;
 
 export async function OPTIONS(req: Request) {
+    if (process.env.LB_DIRECT_TEST_ENABLED === "true" ||
+        req.headers.get("access-control-request-headers")?.toLowerCase().includes(DIRECT_TEST.header)) {
+        return directPreflight(req);
+    }
     return preflightResponse(req.headers.get("origin"));
 }
 
@@ -40,7 +45,22 @@ function fakeCreated(body: Record<string, unknown>, origin: string | null) {
 // Crea una solicitud provisoria (pending con vencimiento). La disponibilidad, la estadía
 // máxima y los límites anti-spam los aplica la función SQL; aquí no se duplican.
 export async function POST(req: Request) {
+    const response = await handlePost(req);
+    if (process.env.LB_DIRECT_TEST_ENABLED === "true" || req.headers.has(DIRECT_TEST.header)) {
+        for (const key of [...response.headers.keys()]) {
+            if (key.toLowerCase().startsWith("access-control-")) response.headers.delete(key);
+        }
+        for (const [key, value] of Object.entries(directCors(req))) response.headers.set(key, value);
+    }
+    return response;
+}
+
+async function handlePost(req: Request) {
     const origin = req.headers.get("origin");
+    let directTest = false;
+    if (req.headers.has(DIRECT_TEST.header) && !directTestCandidate(req)) {
+        return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
+    }
 
     // Interruptor de activación comercial, cerrado por defecto: ausente, vacío, "false" o
     // cualquier valor distinto de "true" bloquea. Se evalúa antes de leer el cuerpo, Turnstile,
@@ -52,11 +72,16 @@ export async function POST(req: Request) {
     // nunca entregado a WEB-67A ni a ningún navegador, que falla cerrado ante cualquier
     // configuración ausente, incorrecta o ambigua, y que nunca toca este interruptor.
     if (process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED !== "true") {
+        if (req.headers.has(DIRECT_TEST.header)) {
+            if (!directTestCandidate(req)) return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
+            directTest = true; // Still untrusted; MUST consume the exact grant below.
+        } else {
         const testAuth = checkTestAutomationAuthorization(req.headers);
         if (!testAuth.authorized) {
             return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
         }
         console.error("[public-api][test-auth] solicitud de prueba automatizada autorizada en testing (interruptor comercial sigue cerrado).");
+        }
     }
 
     let body: unknown;
@@ -74,6 +99,7 @@ export async function POST(req: Request) {
     // Honeypot: sin llamar a la base ni enviar correos.
     const website = (body as Record<string, unknown>).website;
     if (typeof website === "string" && website.trim() !== "") {
+        if (directTest) return jsonWithCors({ error: "solicitud_invalida" }, 400, origin);
         return fakeCreated(body as Record<string, unknown>, origin);
     }
 
@@ -85,6 +111,17 @@ export async function POST(req: Request) {
         return jsonWithCors({ error: "solicitud_invalida", fields: issueFields(parsed.error) }, 400, origin);
     }
     const d = parsed.data;
+
+    if (directTest) {
+        try {
+            // Separate committed atomic consumption: even downstream failure burns the grant.
+            if (!await consumeDirectAuthorization(createClient(), req, formFields)) {
+                return jsonWithCors({ error: "autorizacion_invalida" }, 403, origin);
+            }
+        } catch {
+            return jsonWithCors({ error: "autorizacion_invalida" }, 403, origin);
+        }
+    }
 
     // Turnstile: después de validar los campos (para no gastar el token con un formulario inválido)
     // y antes de los límites anti-spam y de la base.
@@ -101,7 +138,8 @@ export async function POST(req: Request) {
         if (typeof turnstileToken !== "string" || turnstileToken.trim() === "") {
             return jsonWithCors({ error: "verificacion_requerida" }, 400, origin);
         }
-        const verdict = await verifyTurnstile(turnstileToken.trim(), clientIp);
+        const verdict = await verifyTurnstile(turnstileToken.trim(), clientIp,
+            directTest ? new URL(DIRECT_TEST.web).hostname : undefined);
         if (verdict.status === "rechazado") {
             console.error(`[public-api] Turnstile rechazó el token: ${verdict.errorCodes.join(",") || "sin códigos"}`);
             return jsonWithCors({ error: "verificacion_fallida" }, 400, origin);

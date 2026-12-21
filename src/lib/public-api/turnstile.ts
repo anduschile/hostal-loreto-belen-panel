@@ -19,7 +19,7 @@ export function getTurnstileSecret(env: Record<string, string | undefined> = pro
  * Valida el token contra Cloudflare. Devuelve ok, rechazado (con error-codes) o
  * no_disponible (red, timeout, HTTP no 2xx o respuesta ilegible).
  */
-export async function verifyTurnstile(token: string, remoteIp: string): Promise<TurnstileResult> {
+export async function verifyTurnstile(token: string, remoteIp: string, expectedHostname?: string): Promise<TurnstileResult> {
     const secret = getTurnstileSecret();
     if (!secret) return { status: "no_disponible" };
 
@@ -38,8 +38,8 @@ export async function verifyTurnstile(token: string, remoteIp: string): Promise<
             cache: "no-store",
         });
         if (!res.ok) return { status: "no_disponible" };
-        const json = (await res.json()) as { success?: boolean; "error-codes"?: unknown };
-        if (json.success === true) return { status: "ok" };
+        const json = (await res.json()) as { success?: boolean; hostname?: string; "error-codes"?: unknown };
+        if (json.success === true && (!expectedHostname || json.hostname === expectedHostname)) return { status: "ok" };
         const codes = Array.isArray(json["error-codes"]) ? json["error-codes"].filter((c): c is string => typeof c === "string") : [];
         return { status: "rechazado", errorCodes: codes };
     } catch {
