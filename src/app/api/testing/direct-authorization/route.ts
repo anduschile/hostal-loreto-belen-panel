@@ -1,12 +1,27 @@
 import { requireRole } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
 import { DIRECT_TEST, directTestConfigured, issueDirectAuthorization } from "@/lib/public-api/directTest";
+import { directOperatorPage } from "@/lib/public-api/directOperator";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const reply = (body: unknown, status: number) => Response.json(body, { status,
     headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });
+
+// Private human operator view. GET never issues a grant; POST below is unchanged.
+export async function GET(req: Request) {
+    if (!directTestConfigured(req) || new URL(req.url).search) {
+        return reply({ error: "no_encontrado" }, 404);
+    }
+    const auth = await requireRole(["superadmin"]);
+    if ("response" in auth) {
+        auth.response.headers.set("Cache-Control", "no-store, private");
+        return auth.response;
+    }
+    const { html, headers } = directOperatorPage();
+    return new Response(html, { status: 200, headers });
+}
 
 // Private operator endpoint. No CORS; cookies must belong to an active superadmin.
 // No issuance endpoint callable anonymously from WEB, no query-string credentials.
