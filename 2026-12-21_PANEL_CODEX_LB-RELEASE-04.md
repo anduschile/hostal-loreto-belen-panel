@@ -96,6 +96,20 @@ Estos pasos son instrucciones revisables para una ventana autorizada; **no se ej
 
 **SQL total:** restaurar la función pública exacta previa a migración 1 y las administrativas previas si existían; después retirar funciones nuevas y tablas dependientes, sin CASCADE. Solo retirar tablas si realmente eran nuevas y se ha acreditado que no elimina datos posteriores legítimos; si hubo cambios de tarifas/historial, preservarlos y preparar compensación revisable antes de eliminar. El ensayo usó el rollback versionado de migración 1 únicamente tras restaurar el preestado de la función pública y comprobar que los objetos eran nuevos en su base sintética. Comparó esquema completo y reservas/huéspedes/habitaciones/secuencias con el preestado: idénticos.
 
+**Reversión del conjunto completo 4→3→2→1 — procedimiento vigente (LB-COORD-25, 2026-12-24):** en producción el ACL previo de `hostal_public_create_request` es `{postgres=X/postgres}`: `service_role` no tiene EXECUTE hoy. Las migraciones 2 y 4 se lo conceden y los rollbacks individuales lo vuelven a conceder. Orden obligatorio:
+
+0. **Antes de la migración 1:** capturar en vivo y conservar `pg_get_functiondef` y `proacl` de la firma de 12 argumentos.
+1. Rollback de la 4 (bloque final comentado de `20261216220000`).
+2. Rollback de la 3 (bloque final comentado de `20261216210000`).
+3. Rollback de la 2 (`supabase/rollback/20261216130000_lb_tar_01_web67a_rollback.sql`).
+4. Rollback de la 1 (`supabase/rollback/20261216120000_lb_tar_01_rollback.sql`), con la salvedad sobre tarifas/historial posteriores indicada arriba.
+5. Ejecutar la definición capturada en el paso 0. El rollback versionado de la 2 es equivalente en lógica, pero omite un comentario de dos líneas y usa LF donde producción tiene CRLF.
+6. Ejecutar [la corrección de ACL](docs/lb-release-04/rollback_full_correccion_ACL_service_role.sql) y verificar `proacl = {postgres=X/postgres}`.
+
+La corrección se usa **solo** en esta reversión completa. No ejecutarla en la publicación normal ni en un rollback parcial (4, 4→3 o 4→3→2): quitaría a `service_role` un permiso que esas etapas requieren. No está en `supabase/migrations` ni la referencia ningún script, código o workflow.
+
+Evidencia: [19 comprobaciones sobre el esquema productivo real del 2026-12-21](docs/lb-release-04/coord25-esquema-real-pg17.log), cuyas 22 funciones coinciden en md5 con producción viva al 2026-12-24, y [26 comprobaciones del arnés sintético](docs/lb-release-04/coord25-arnes-pg17.log), ambas en PostgreSQL 17.12 local. Límites: filas ficticias, no datos restaurados del respaldo; `auth` y roles de Supabase simulados; sin PostgREST, Storage, Realtime, Vault ni `pg_stat_statements`. No es una restauración integral de Supabase.
+
 **Fallo a mitad de aplicación:** cada archivo tiene BEGIN/COMMIT; comprobar si su transacción terminó y registrar la última etapa realmente completada antes de decidir. Después de 1 o 2 se puede mantener el puente y reintentar una vez resuelto el problema, o restaurar la función pública pre-1 y retirar únicamente los objetos nuevos con las condiciones anteriores. Después de 3 se restauran también las administrativas pre-3. No retirar tarifas dejando una función que aún las necesite, ni borrar registros de migración a ciegas.
 
 Los bloques comentados/versionados de rollback son referencias de código, **no reemplazan DDL/ACL vivos**. Restaurar propietario y permisos a partir de la captura real, no ampliar EXECUTE para PUBLIC/anon/authenticated. El ensayo usa el owner/ACL del fixture restringido, no presume conocer los de producción. Mantener la guarda y verificar después firma, owner/ACL, RLS, preestado, disponibilidad y recepción. Conservar el historial aplicado y registrar la reversión conforme al procedimiento del coordinador.
