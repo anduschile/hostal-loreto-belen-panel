@@ -1,0 +1,74 @@
+{
+  "functions": [
+    {
+      "signature": "hostal_admin_clear_public_rate(text,text,text)",
+      "service_execute": true,
+      "anon_execute": false,
+      "authenticated_execute": false,
+      "security_definer": true,
+      "search_path": [
+        "search_path=public"
+      ],
+      "rate_lock": true,
+      "accepted_rate_check": false
+    },
+    {
+      "signature": "hostal_admin_upsert_public_rate(text,integer,text,text)",
+      "service_execute": true,
+      "anon_execute": false,
+      "authenticated_execute": false,
+      "security_definer": true,
+      "search_path": [
+        "search_path=public"
+      ],
+      "rate_lock": true,
+      "accepted_rate_check": false
+    },
+    {
+      "signature": "hostal_public_create_request(date,date,text,integer,integer,text,text,text,text,text,integer,text,integer)",
+      "service_execute": true,
+      "anon_execute": false,
+      "authenticated_execute": false,
+      "security_definer": true,
+      "search_path": [
+        "search_path=public"
+      ],
+      "rate_lock": true,
+      "accepted_rate_check": true
+    },
+    {
+      "signature": "hostal_public_rate_clp(text)",
+      "service_execute": true,
+      "anon_execute": false,
+      "authenticated_execute": false,
+      "security_definer": true,
+      "search_path": [
+        "search_path=public"
+      ],
+      "rate_lock": false,
+      "accepted_rate_check": false
+    }
+  ],
+  "rates": [
+    {
+      "room_type": "cuadruple",
+      "nightly_rate_clp": 188000,
+      "currency": "CLP"
+    },
+    {
+      "room_type": "doble",
+      "nightly_rate_clp": 108000,
+      "currency": "CLP"
+    },
+    {
+      "room_type": "matrimonial",
+      "nightly_rate_clp": 108000,
+      "currency": "CLP"
+    },
+    {
+      "room_type": "triple",
+      "nightly_rate_clp": 148000,
+      "currency": "CLP"
+    }
+  ]
+}

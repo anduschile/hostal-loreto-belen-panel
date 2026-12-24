@@ -1,0 +1,6 @@
+Comando: node --import tsx --test tests/lb-release04-bridge.test.ts
+Worktree: /tmp/lb-release-04-bridge
+Código probado: d3481e6afc907664b7d973191c7bb68074d3646c
+Resultado capturado de la ejecución: 1 test, PASS, 0 fallos.
+El test recorre 18 combinaciones de valor de activación/origen, prohíbe req.text y fetch,
+comprueba 503/JSON/CORS/no-store y OPTIONS 204. No se repitió para generar este registro.

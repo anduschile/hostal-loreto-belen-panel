@@ -3,10 +3,11 @@ import { createClient } from "@/lib/supabase/server";
 import { jsonWithCors, preflightResponse } from "@/lib/public-api/cors";
 import { computeClientRef, getClientIp, getSalt, MissingSaltError } from "@/lib/public-api/clientRef";
 import { sendRequestEmails } from "@/lib/public-api/emails";
-import { GENERIC_ERROR, mapDbError } from "@/lib/public-api/errors";
+import { GENERIC_ERROR, mapDbError, parseRateChangedDetail } from "@/lib/public-api/errors";
 import { getTurnstileSecret, verifyTurnstile } from "@/lib/public-api/turnstile";
 import { checkFreshness, isUncertain } from "@/lib/ical/guard";
 import { HOLD_HOURS, issueFields, ReservationRequestSchema } from "@/lib/public-api/schema";
+import { checkTestAutomationAuthorization } from "@/lib/public-api/testAuth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +41,23 @@ function fakeCreated(body: Record<string, unknown>, origin: string | null) {
 // máxima y los límites anti-spam los aplica la función SQL; aquí no se duplican.
 export async function POST(req: Request) {
     const origin = req.headers.get("origin");
+
+    // Interruptor de activación comercial, cerrado por defecto: ausente, vacío, "false" o
+    // cualquier valor distinto de "true" bloquea. Se evalúa antes de leer el cuerpo, Turnstile,
+    // Supabase o cualquier otro efecto. Su habilitación requiere autorización independiente.
+    //
+    // LB-TAR-01/WEB-67A Fase 5B: con el interruptor comercial cerrado, una solicitud puede
+    // igualmente llegar a las validaciones normales SOLO si trae una autorización temporal de
+    // pruebas automatizadas de backend (ver testAuth.ts) — un mecanismo totalmente aparte,
+    // nunca entregado a WEB-67A ni a ningún navegador, que falla cerrado ante cualquier
+    // configuración ausente, incorrecta o ambigua, y que nunca toca este interruptor.
+    if (process.env.PUBLIC_API_RESERVATION_REQUESTS_ENABLED !== "true") {
+        const testAuth = checkTestAutomationAuthorization(req.headers);
+        if (!testAuth.authorized) {
+            return jsonWithCors({ error: "servicio_deshabilitado" }, 503, origin);
+        }
+        console.error("[public-api][test-auth] solicitud de prueba automatizada autorizada en testing (interruptor comercial sigue cerrado).");
+    }
 
     let body: unknown;
     try {
@@ -125,16 +143,33 @@ export async function POST(req: Request) {
             p_idempotency_key: d.idempotency_key || null,
             p_client_ref: clientRef,
             p_hold_hours: HOLD_HOURS,
+            // WEB-67A Fase 5D: la base compara esto contra la tarifa vigente, en la misma
+            // transacción con la que ya evita sobreventa, y congela el total solo si coinciden.
+            p_accepted_nightly_rate_clp: d.accepted_nightly_rate_clp,
         });
 
         if (error) {
             const mapped = mapDbError(error.message);
             console.error(`[public-api] reservation-requests: ${mapped.error} (${error.code ?? "sin código"}) ${error.message}`);
+            if (mapped.error === "rate_changed") {
+                // La tarifa vigente cambió entre que el cliente la aceptó y esta solicitud: no se
+                // crea nada. Se informa la tarifa actual (si la base la entregó) para que el
+                // cliente la muestre y pida una nueva aceptación antes de reintentar.
+                const detail = parseRateChangedDetail(error.details);
+                return jsonWithCors({ error: "rate_changed", ...(detail ?? {}) }, mapped.status, origin);
+            }
             return jsonWithCors({ error: mapped.error }, mapped.status, origin);
         }
 
         const row = (Array.isArray(data) ? data[0] : data) as
-            | { out_reservation_id: number; out_code: string; out_hold_expires_at: string }
+            | {
+                  out_reservation_id: number;
+                  out_code: string;
+                  out_hold_expires_at: string;
+                  out_nightly_rate_clp: number | null;
+                  out_nights: number | null;
+                  out_total_price_clp: number | null;
+              }
             | null
             | undefined;
         if (!row?.out_code) {
@@ -161,11 +196,17 @@ export async function POST(req: Request) {
 
         return jsonWithCors(
             {
+                reservation_id: row.out_reservation_id,
                 code: row.out_code,
                 check_in: d.check_in,
                 check_out: d.check_out,
                 room_type: d.room_type,
                 hold_expires_at: holdIso,
+                // WEB-67A Fase 5D: el precio efectivamente congelado en esta solicitud (el que la
+                // base ya validó y guardó), nunca uno recalculado aquí con una nueva consulta.
+                nightly_rate_clp: row.out_nightly_rate_clp,
+                nights: row.out_nights,
+                total_price_clp: row.out_total_price_clp,
             },
             201,
             origin

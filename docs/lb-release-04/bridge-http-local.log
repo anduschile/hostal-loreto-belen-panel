@@ -1,0 +1,6 @@
+PASS POST local 503 con activación=true, origen=undefined
+PASS POST local 503 con activación=true, origen=https://loretobelen.cl
+PASS POST local 503 con activación=true, origen=https://otro.invalid
+PASS OPTIONS local 204
+PASS autenticación recepción conservada (401 sin sesión)
+PASS: artefacto Next de producción servido exclusivamente en loopback; fixtures Supabase loopback:9.

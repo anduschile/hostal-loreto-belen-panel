@@ -1,0 +1,24 @@
+PostgreSQL 17.12
+ok - esquema productivo real (21-dic) restaurado sin errores
+ok - 25 tablas hostal_*
+info - firma y ACL previas: hostal_public_create_request(date,date,text,integer,integer,text,text,text,text,text,integer,text) {postgres=X/postgres}
+ok - migración 1 aplicada sobre esquema real; datos y secuencias intactos
+ok - migración 2 aplicada sobre esquema real; datos y secuencias intactos
+ok - migración 3 aplicada sobre esquema real; datos y secuencias intactos
+ok - migración 4 aplicada sobre esquema real; datos y secuencias intactos
+info - firma y ACL finales: hostal_public_create_request(date,date,text,integer,integer,text,text,text,text,text,integer,text,integer) {postgres=X/postgres,service_role=X/postgres}
+ok - tarifas canónicas
+ok - anon/authenticated sin EXECUTE en funciones nuevas
+ok - anon/authenticated sin acceso a tablas de tarifas
+ok - rollback literal 4; datos y secuencias intactos
+ok - rollback literal 3; datos y secuencias intactos
+ok - rollback literal 2; datos y secuencias intactos
+ok - rollback literal 1; datos y secuencias intactos
+ok - sin corrección persiste EXECUTE de service_role (hallazgo COORD-23 reproducido)
+ok - corrección: ACL original {postgres=X/postgres}
+info - diferencias tras rollback literal + corrección: ['-  -- Reintento idempotente: si ya existe una solicitud con esta misma clave, se devuelve', '-  -- tal cual (sin volver a contar límites ni crear nada nuevo).']
+ok - rollback literal + corrección: solo difieren comentarios (y CR); equivalente funcional
+ok - más definición capturada en vivo: esquema completo (DDL/ACL/RLS) idéntico
+ok - más definición capturada: 22 funciones idénticas byte a byte (md5) y ACL idénticas
+ok - datos y secuencias finales intactos
+PASS 19

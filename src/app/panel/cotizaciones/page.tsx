@@ -76,6 +76,9 @@ function CotizacionesInner() {
                     {role === "superadmin" && (
                         <Link href="/panel/cotizaciones/tarifas" className="px-3 py-2 border border-slate-300 rounded-md text-sm text-slate-600 hover:bg-slate-50 inline-flex items-center gap-2"><Settings size={16} /> Tarifas</Link>
                     )}
+                    {role === "superadmin" && (
+                        <Link href="/panel/cotizaciones/tarifas-publicas" className="px-3 py-2 border border-slate-300 rounded-md text-sm text-slate-600 hover:bg-slate-50 inline-flex items-center gap-2"><Settings size={16} /> Tarifas públicas</Link>
+                    )}
                     <button onClick={() => setForm({ mode: "create", quote: null })} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-sm font-medium inline-flex items-center gap-2"><Plus size={16} /> Nueva cotización</button>
                 </div>
             </div>

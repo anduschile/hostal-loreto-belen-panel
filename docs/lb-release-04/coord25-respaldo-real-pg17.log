@@ -1,0 +1,26 @@
+PostgreSQL 17.12
+ok - esquema productivo real (21-dic) restaurado sin errores
+ok - 25 tablas hostal_*
+info - firma y ACL previas: hostal_public_create_request(date,date,text,integer,integer,text,text,text,text,text,integer,text) {postgres=X/postgres}
+info - respaldo AND-BACKUP-LB-02 descifrado en memoria: 7/7 SHA-256 conformes
+ok - el respaldo contiene las 25 tablas
+ok - datos reales restaurados: 3823 filas en 25 tablas, idénticas campo a campo al respaldo
+info - 2612 reservas, 923 huéspedes, 12 habitaciones
+ok - 30 claves foráneas revalidadas contra los datos
+ok - 22 funciones del respaldo idénticas a las restauradas
+ok - archivo 00 (preestado): APTO
+ok - guardas: archivos 02, 03, 04 y 99 rechazados fuera de orden, sin efectos
+ok - archivos 01..01: 25 tablas intactas, repetición rechazada, y archivo 99 restituye esquema, funciones (md5) y ACL exactos
+ok - archivos 01..02: 25 tablas intactas, repetición rechazada, y archivo 99 restituye esquema, funciones (md5) y ACL exactos
+ok - archivos 01..03: 25 tablas intactas, repetición rechazada, y archivo 99 restituye esquema, funciones (md5) y ACL exactos
+ok - archivos 01..04: 25 tablas intactas, repetición rechazada, y archivo 99 restituye esquema, funciones (md5) y ACL exactos
+info - verificación 05: APTO|t|t|t|t|t|t|t|2612|923
+ok - archivo 05 (verificación): APTO, también con saltos CRLF
+info - md5 conjunto: 708d7429d0ca1d714d8dadebd4af99bf
+ok - archivo 06 (historial): 4 versiones, repetición rechazada
+ok - archivo 99 se detiene si hubo cambios de tarifas posteriores
+ok - reversión tras entrada CRLF: idéntica
+ok - archivo 99 retira también las 4 versiones del historial
+ok - ruta literal 4→3→2→1 + corrección ACL + definición capturada: datos, esquema y ACL idénticos
+ok - solicitud ficticia con tarifa aceptada: 2 noches = 216000, pendiente (revertida)
+PASS 19

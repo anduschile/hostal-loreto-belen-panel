@@ -1,0 +1,29 @@
+PostgreSQL local 17.12
+ok - preestado: recepción operable y ACL pública cerrada
+info - md5 función pública del ensayo: fefa860bbbcf4cba046a2fb1f5e6a218; igual a producción: false
+ok - migración 1: reservas/huéspedes/habitaciones/secuencias intactos, recepción operable
+ok - migración 1: sin EXECUTE anon/authenticated; service_role conservado
+ok - migración 2: reservas/huéspedes/habitaciones/secuencias intactos, recepción operable
+ok - migración 2: sin EXECUTE anon/authenticated; service_role conservado
+ok - migración 3: reservas/huéspedes/habitaciones/secuencias intactos, recepción operable
+ok - migración 3: sin EXECUTE anon/authenticated; service_role conservado
+ok - migración 4: reservas/huéspedes/habitaciones/secuencias intactos, recepción operable
+ok - migración 4: sin EXECUTE anon/authenticated; service_role conservado
+ok - firma única de 13 argumentos
+ok - cuatro tarifas canónicas
+ok - funciones: SECURITY DEFINER, search_path fijo y ACL restringidas
+ok - tablas de tarifas: RLS y lectura directa revocada
+ok - llamada antigua resuelve a 13 pero falla por tarifa ausente
+ok - rechazo antiguo sin cambios de reservas/huéspedes/secuencias
+ok - candado por tipo conservado
+ok - rollback 4+3: esquema completo (DDL/ACL/RLS/owner/comentarios) idéntico a etapa 2
+ok - rollback parcial: recepción operable y ACL restringida
+ok - rollback total: esquema completo, funciones, permisos y estructura idénticos al preestado
+ok - rollback total: datos/secuencias intactos, recepción operable, ACL restringida
+ok - preestado productivo simulado: ACL solo del propietario (sin service_role)
+ok - publicación normal desde ACL productivo: datos intactos, service_role con execute en la firma de 13
+ok - rollback 4→1 sin corrección: persiste execute de service_role (diferencia respecto del preestado productivo)
+ok - rollback 4→1 + corrección ACL: esquema y proacl idénticos al preestado productivo
+ok - rollback completo productivo simulado: datos y secuencias intactos
+ok - reaplicación de las cuatro: datos intactos y ACL final segura
+PASS: 26 comprobaciones; ninguna conexión remota ni reserva real.

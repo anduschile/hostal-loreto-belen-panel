@@ -38,6 +38,7 @@ export const PERMISSIONS = {
     "docs:read": FRONT, // LB-EMP-02A: control documental de salidas y referencias documentales
     "rooms:read": FRONT, // las habitaciones incluyen tarifa, capacidad y disponibilidad comercial
     "ical:read": FRONT, // LB-35: estado de los calendarios iCal (Booking/Airbnb) y alertas de conflicto; sin URL privadas
+    "publicrates:read": FRONT, // LB-TAR-01/WEB-67A: tarifa pública por tipo de habitación (recepción la necesita para cargar reservas particulares)
     "housekeeping:read": FLOOR,
     // Creación / modificación
     "reservations:write": FRONT,
@@ -68,6 +69,7 @@ export const PERMISSIONS = {
     "companies:terms": ADMIN, // LB-EMP-01A: condiciones comerciales y documentales por empresa (configuración sensible)
     "docs:adjust": ADMIN, // LB-EMP-02A: ajuste justificado de los requisitos documentales de una operación
     "ical:admin": ADMIN, // LB-35: URL privadas de importación/exportación, activar/desactivar calendarios (configuración sensible)
+    "publicrates:write": ADMIN, // LB-TAR-01/WEB-67A: editar la tarifa pública (configuración sensible, igual trato que quotes:settings)
     "audit:read": ADMIN,
     // Sesión propia
     "session:me": ALL,
@@ -97,6 +99,7 @@ export const PAGE_PERMISSIONS = {
     "/panel/documentos": "docs:read", // LB-EMP-02A: control documental de salidas
     "/panel/cotizaciones": "quotes:read",
     "/panel/cotizaciones/tarifas": "quotes:settings",
+    "/panel/cotizaciones/tarifas-publicas": "publicrates:write",
     "/panel/pagos": "payments:read",
     "/panel/menus": "menus:read",
     "/panel/menus/programar": "menus:write",

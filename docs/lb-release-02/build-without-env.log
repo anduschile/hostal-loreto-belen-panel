@@ -1,0 +1,60 @@
+
+> hostal-app@0.1.0 build
+> next build --webpack
+
+▲ Next.js 16.5.0 (webpack)
+✓ Running next.config.ts took 1623ms
+
+⚠ The "middleware" file convention is deprecated. Please use "proxy" instead.
+
+  To migrate automatically, run:
+  npx @next/codemod@canary middleware-to-proxy .
+
+  Learn more: https://nextjs.org/docs/messages/middleware-to-proxy
+  Creating an optimized production build ...
+<w> [webpack.cache.PackFileCacheStrategy] Serializing big strings (102kiB) impacts deserialization performance (consider using Buffer instead and decode when needed)
+<w> [webpack.cache.PackFileCacheStrategy] Serializing big strings (250kiB) impacts deserialization performance (consider using Buffer instead and decode when needed)
+⚠ Compiled with warnings in 4.1s
+
+../hostal-app-int64/node_modules/@supabase/supabase-js/dist/index.mjs
+A Node.js API is used (process.version at line: 27) which is not supported in the Edge Runtime.
+Learn more: https://nextjs.org/docs/api-reference/edge-runtime
+
+Import trace for requested module:
+../hostal-app-int64/node_modules/@supabase/supabase-js/dist/index.mjs
+./src/lib/supabase/server.ts
+
+✓ Compiled successfully in 64s
+  Skipping validation of types
+  Finished TypeScript config validation in 13ms ...
+  Collecting page data using 3 workers ...
+Error: Failed to collect configuration for /api/housekeeping
+    at ignore-listed frames {
+  [cause]: Error: Falta la variable de entorno NEXT_PUBLIC_SUPABASE_URL (requerida por el cliente de servidor de Supabase).
+      at e (.next/server/app/api/housekeeping/route.js:1:4982)
+      at 57283 (.next/server/app/api/housekeeping/route.js:1:3823)
+      at k (.next/server/webpack-runtime.js:1:159)
+      at 2213 (.next/server/app/api/housekeeping/route.js:1:229)
+      at k (.next/server/webpack-runtime.js:1:159)
+      at userland (.next/server/app/api/housekeeping/route.js:1:8119)
+}
+Error: Failed to collect configuration for /api/companies/[id]
+    at ignore-listed frames {
+  [cause]: Error: Falta la variable de entorno NEXT_PUBLIC_SUPABASE_URL (requerida por el cliente de servidor de Supabase).
+      at e (.next/server/app/api/companies/[id]/route.js:1:4685)
+      at 6653 (.next/server/app/api/companies/[id]/route.js:1:386)
+      at k (.next/server/webpack-runtime.js:1:159)
+      at userland (.next/server/app/api/companies/[id]/route.js:1:10164)
+}
+
+> Build error occurred
+Error: Failed to collect page data for /api/housekeeping
+    at /home/joseu/hostal-app-int64/node_modules/next/dist/build/utils.js:911:15
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  type: 'Error'
+}
+npm notice
+npm notice New major version of npm available! 10.9.8 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice

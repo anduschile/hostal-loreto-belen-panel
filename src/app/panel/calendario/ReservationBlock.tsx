@@ -221,7 +221,7 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                         >
                             <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
-                                    <div className="truncate text-sm font-bold leading-tight text-gray-900" data-testid="tooltip-huesped">{f.guest}</div>
+                                    <div className="break-words [overflow-wrap:anywhere] text-sm font-bold leading-tight text-gray-900" data-testid="tooltip-huesped">{f.guest}</div>
                                     {f.code && <div className="font-mono text-[11px] text-gray-500" data-testid="tooltip-codigo">Código: {f.code}</div>}
                                 </div>
                                 <span className="shrink-0 rounded border bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-600" data-testid="tooltip-estado">{f.status}</span>
@@ -232,6 +232,22 @@ export default function ReservationBlock({ reservation, style, onClick, viewMode
                                 <div className="flex gap-1"><dt className="text-gray-400">Entrada</dt><dd className="font-medium text-gray-900">{f.checkIn}</dd><dt className="ml-1 text-gray-400">Salida</dt><dd className="font-medium text-gray-900">{f.checkOut}</dd></div>
                                 <div className="flex gap-1"><dt className="text-gray-400">Huéspedes</dt><dd className="font-medium text-gray-900">{f.guests}</dd></div>
                             </dl>
+                            {/* LB-CAL-03: recuperado del tooltip de e513b41, solo nombres registrados. */}
+                            <div className="mt-2 border-t pt-1.5 text-xs" data-testid="tooltip-acompanantes">
+                                <div className="mb-1 font-semibold text-gray-500">Acompañantes</div>
+                                {f.companionNames.length > 0 ? (
+                                    <ul className="space-y-0.5 text-gray-900">
+                                        {f.companionNames.map((name, index) => (
+                                            <li key={index} className="break-words [overflow-wrap:anywhere]">{name}</li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <p className="text-gray-500">Sin nombres de acompañantes registrados</p>
+                                )}
+                                {f.unnamedCompanions > 0 && (
+                                    <p className="mt-1 text-gray-500">{f.unnamedCompanions} {f.unnamedCompanions === 1 ? "acompañante sin nombre registrado" : "acompañantes sin nombre registrado"}</p>
+                                )}
+                            </div>
                             <div className="mt-2 border-t pt-1.5 text-right text-sm font-bold text-blue-600" data-testid="tooltip-importe">{f.amount}</div>
                         </div>
                     );
