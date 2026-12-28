@@ -269,27 +269,73 @@ test("cron: sin credencial configurada o débil → 404; sin Bearer o incorrecto
     assert.equal(calls.length, 0, "los rechazados no consultan calendarios");
 });
 
-test("cron: con la credencial correcta sincroniza solo los calendarios vencidos; GET y POST; también acepta CRON_SECRET", async () => {
+const CAL_AIRBNB = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const CAL_AJENO = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const scope = (...cals: [string, string][]) => ({ room_id: 31, calendars: cals.map(([id, channel]) => ({ id, channel })) });
+const cronSetup = async (rows: any[]) => {
     ON();
+    process.env.ICAL_CRON_TOKEN = "k".repeat(48);
+    tables.hostal_ical_calendars = rows;
+    rpcData.hostal_ical_get_sync_target = (args: any) => ({ data: [{ id: args.p_calendar_id, channel: "booking", import_url: null, is_active: true, last_sync_at: null }], error: null });
     const cron = await load("public/ical-cron/route.ts");
-    const strong = "k".repeat(48);
-    process.env.ICAL_CRON_TOKEN = strong;
-    tables.hostal_ical_calendars = [{ id: CAL, last_sync_at: null }];
-    rpcData.hostal_ical_get_sync_target = [{ id: CAL, channel: "booking", import_url: null, is_active: true, last_sync_at: null }];
-    for (const m of ["GET", "POST"] as const) {
-        const r = await cron[m](req(m, undefined, { authorization: `Bearer ${strong}` }));
-        const j = await r.json();
-        assert.equal(r.status, 200, m);
-        assert.equal(j.synced, 1);
-        assert.equal(j.results[0].status, "skipped");
-        assert.ok(!JSON.stringify(j).includes("https://"), "la respuesta no incluye URL");
-    }
+    return (body?: unknown, m: "GET" | "POST" = "POST", token = "k".repeat(48)) => cron[m](req(m, body, { authorization: `Bearer ${token}` }));
+};
+const active = (id: string, channel: string, over: Record<string, unknown> = {}) => calRow({ id, channel, room_id: 31, ...over });
+const touched = () => calls.filter((c) => c.kind === "rpc").length;
+
+test("cron E7: uno o dos calendarios declarados y activos → sincroniza exactamente esos, en orden, con eco del alcance; también CRON_SECRET", async () => {
+    const one = await cronSetup([active(CAL, "booking")]);
+    let j = await (await one(scope([CAL, "booking"]))).json();
+    assert.deepEqual([j.synced, j.scope], [1, { room_id: 31, channels: "booking" }]);
+    const two = await cronSetup([active(CAL_AIRBNB, "airbnb"), active(CAL, "booking")]);
+    j = await (await two(scope([CAL, "booking"], [CAL_AIRBNB, "airbnb"]))).json();
+    assert.deepEqual(j.results.map((r: any) => r.calendar_id), [CAL, CAL_AIRBNB]);
+    assert.equal(j.scope.channels, "booking,airbnb");
+    assert.ok(!JSON.stringify(j).includes("https://"), "la respuesta no incluye URL");
     delete process.env.ICAL_CRON_TOKEN;
     process.env.CRON_SECRET = "v".repeat(40);
-    assert.equal((await cron.GET(req("GET", undefined, { authorization: `Bearer ${"v".repeat(40)}` }))).status, 200);
-    tables.hostal_ical_calendars = [];
-    const empty = await (await cron.GET(req("GET", undefined, { authorization: `Bearer ${"v".repeat(40)}` }))).json();
-    assert.equal(empty.synced, 0);
+    assert.equal((await two(scope([CAL, "booking"], [CAL_AIRBNB, "airbnb"]), "POST", "v".repeat(40))).status, 200);
+});
+
+test("cron E7: sin alcance, por GET o con alcance inválido → 400 y CERO lecturas o escrituras", async () => {
+    const run = await cronSetup([active(CAL, "booking")]);
+    assert.equal((await run(undefined, "GET")).status, 400);
+    for (const body of [undefined, {}, { room_id: 31, calendars: [] }, { ...scope([CAL, "booking"]), extra: 1 }, scope(["x", "booking"]), scope([CAL, "vrbo"]),
+        scope([CAL, "booking"], [CAL, "airbnb"]), scope([CAL, "booking"], [CAL_AIRBNB, "booking"])]) {
+        assert.equal((await run(body)).status, 400, JSON.stringify(body));
+    }
+    assert.equal(calls.length, 0);
+});
+
+test("cron E7: calendario ajeno, faltante, de otra habitación/canal, sin importación o reciente → 409 ANTES de escribir", async () => {
+    const both = scope([CAL, "booking"], [CAL_AIRBNB, "airbnb"]);
+    const b = active(CAL, "booking"), a = active(CAL_AIRBNB, "airbnb");
+    const cases: [any[], unknown, string][] = [
+        [[b, a, active(CAL_AJENO, "booking", { room_id: 32 })], both, "scope_mismatch"],
+        [[b, a], scope([CAL, "booking"]), "scope_mismatch"],
+        [[b], both, "scope_mismatch"],
+        [[], scope([CAL, "booking"]), "scope_mismatch"],
+        [[b, active(CAL_AIRBNB, "airbnb", { room_id: 32 })], both, "scope_mismatch"],
+        [[b, active(CAL_AIRBNB, "booking")], both, "scope_mismatch"],
+        [[b, active(CAL_AIRBNB, "airbnb", { import_url: null })], both, "scope_mismatch"],
+        [[b, active(CAL_AIRBNB, "airbnb", { last_sync_at: new Date(Date.now() - 60_000).toISOString() })], both, "not_due"],
+    ];
+    for (const [rows, body, reason] of cases) {
+        const r = await (await cronSetup(rows))(body);
+        assert.equal(r.status, 409, reason);
+        assert.equal((await r.json()).reason, reason);
+        assert.equal(touched(), 0, "ninguna RPC: cero escrituras");
+    }
+});
+
+test("cron E7: un fallo de lectura no sincroniza; un fallo parcial se informa con ok=false", async () => {
+    const run = await cronSetup([active(CAL, "booking"), active(CAL_AIRBNB, "airbnb")]);
+    rpcData.hostal_ical_get_sync_target = (args: any) => args.p_calendar_id === CAL
+        ? { data: [{ id: CAL, channel: "booking", import_url: null, is_active: true, last_sync_at: null }], error: null }
+        : { data: null, error: { message: "boom" } };
+    const j = await (await run(scope([CAL, "booking"], [CAL_AIRBNB, "airbnb"]))).json();
+    assert.equal(j.ok, false);
+    assert.deepEqual(j.results.map((r: any) => r.status), ["skipped", "error"]);
 });
 
 test("conflictos: devuelve lo que informa la base, sin datos personales en las columnas expuestas", async () => {

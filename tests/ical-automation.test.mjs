@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { POLICY, evaluate, validateSyncResponse, safeFailure, emit, exitCode } from '../scripts/ical-automation.mjs';
+import { POLICY, authorizedScope, evaluate, validateSyncResponse, safeFailure, emit, exitCode } from '../scripts/ical-automation.mjs';
 
 // Entire suite is offline. No process credentials or production transports used.
 const originalFetch = globalThis.fetch;
@@ -19,7 +19,7 @@ const env = (extra = {}) => ({
   ICAL_AUTOMATION_ARMED_AT: iso(NOW - 30 * 60_000), GH_READ_TOKEN: 'SYNTHETIC-GITHUB-NOT-A-CREDENTIAL',
   ICAL_CRON_URL: POLICY.endpoint, ICAL_CRON_TOKEN: 'a'.repeat(64), ...extra,
 });
-const good = () => ({ ok: true, synced: 1, results: [{
+const good = () => ({ ok: true, synced: 1, scope: { room_id: 31, channels: 'booking' }, results: [{
   calendar_id: POLICY.calendarId, status: 'ok', counts: {
     inserted: 0, updated: 0, cancelled: 0, revived: 0, unchanged: 4,
     skipped_manual: 0, skipped_past: 0, conflicts: 0, pending_review: 0, held_empty_feed: false,
@@ -71,7 +71,7 @@ function fixture(options = {}) {
     assert.equal(request.method, 'POST');
     assert.equal(request.redirect, 'error');
     assert.equal(request.headers.Authorization, `Bearer ${variables.ICAL_CRON_TOKEN}`);
-    state.post.push({ url, method: request.method });
+    state.post.push({ url, method: request.method, body: JSON.parse(request.body) });
     if (options.networkError) throw new Error('SENSITIVE-TRANSPORT-DETAIL');
     if (options.raw !== undefined) return new Response(options.raw, { status: options.http || 200,
       headers: { 'content-type': options.contentType || 'application/json' } });
@@ -472,4 +472,88 @@ test('B1-fix orden requiere IDs inequívocos y no acepta inventario duplicado', 
     { history: { total_count: 2, workflow_runs: [historyRun(), historyRun()] } }]) {
     const f = fixture(opts); assert.equal((await f.run()).state, 'rejected'); assert.equal(f.state.post.length, 0);
   }
+});
+
+// INT-64E7: conjunto autorizado H01 (Booking, o Booking + Airbnb). IDs de Airbnb ficticios.
+const AIRBNB = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', FOREIGN = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const DUAL = { ICAL_AUTOMATION_CHANNELS: 'booking,airbnb', ICAL_AUTOMATION_AIRBNB_CALENDAR_ID: AIRBNB };
+const goodDual = () => { const b = good(); b.synced = 2; b.scope.channels = 'booking,airbnb';
+  b.results.push({ ...structuredClone(b.results[0]), calendar_id: AIRBNB }); return b; };
+const dualJob = (extra = {}) => invocationJob({ steps: [{ name: POLICY.attemptStep, conclusion: 'success' },
+  { name: POLICY.effectiveStep, conclusion: 'skipped' },
+  { name: POLICY.dualEffectiveStep, conclusion: 'success', completed_at: iso(NOW - 8 * 60_000) }], ...extra });
+test('E7 un calendario: el POST declara solo Booking H01 en habitación 31', async () => {
+  const f = fixture(); const r = await f.run();
+  assert.equal(r.state, 'effective'); assert.equal(r.scope, 'booking');
+  assert.deepEqual(f.state.post[0].body, { room_id: 31, calendars: [{ id: POLICY.calendarId, channel: 'booking' }] });
+});
+test('E7 dos calendarios autorizados: un POST, ambos resultados, en cualquier orden, contadores sumados', async () => {
+  for (const reverse of [false, true]) {
+    const b = goodDual(); if (reverse) b.results.reverse();
+    const f = fixture({ env: DUAL, body: b }); const r = await f.run();
+    assert.equal(r.state, 'effective'); assert.equal(r.scope, 'booking,airbnb'); assert.equal(r.counts.unchanged, 8);
+    assert.equal(f.state.post.length, 1);
+    assert.deepEqual(f.state.post[0].body.calendars, [{ id: POLICY.calendarId, channel: 'booking' }, { id: AIRBNB, channel: 'airbnb' }]);
+  }
+});
+test('E7 alcance mal configurado: rechazo sin GitHub ni POST', async t => {
+  for (const extra of [
+    { ICAL_AUTOMATION_CHANNELS: 'airbnb' }, { ICAL_AUTOMATION_CHANNELS: '*' }, { ICAL_AUTOMATION_CHANNELS: 'airbnb,booking' },
+    { ICAL_AUTOMATION_CHANNELS: 'booking,airbnb' }, { ...DUAL, ICAL_AUTOMATION_AIRBNB_CALENDAR_ID: POLICY.calendarId },
+    { ...DUAL, ICAL_AUTOMATION_AIRBNB_CALENDAR_ID: `${AIRBNB},${FOREIGN}` },
+  ]) for (const kind of ['guard', 'sync', 'watchdog']) await t.test(kind + JSON.stringify(extra), async () => {
+    const f = fixture({ kind, env: extra }); assert.equal((await f.run()).state, 'rejected');
+    assert.equal(f.state.post.length + f.state.api.length, 0);
+  });
+  assert.equal((await fixture({ env: { ICAL_AUTOMATION_MODE: '', ICAL_AUTOMATION_CHANNELS: '*' } }).run()).state, 'maintenance');
+});
+test('E7 parcial, duplicado, ajeno o servidor sin barrera: nunca es éxito', async t => {
+  const cases = {
+    'partial-sync-result': b => { b.synced = 1; b.results.pop(); },
+    'duplicate-calendar-result': b => { b.results[1].calendar_id = POLICY.calendarId; },
+    'unexpected-calendar': b => { b.results[1].calendar_id = FOREIGN; },
+    'sync-not-ok': b => { b.results[1].status = 'skipped'; },
+    'held-feed': b => { b.results[1].status = 'held'; },
+    'conflicts-present': b => { b.results[1].counts.conflicts = 1; },
+    'review-pending': b => { b.results[1].counts.pending_review = 1; },
+    'server-scope-not-enforced': b => { delete b.scope; },
+    'invalid-sync-result': b => { b.ok = false; b.results[1].status = 'error'; },
+  };
+  for (const [reason, mutate] of Object.entries(cases)) await t.test(reason, async () => {
+    const b = goodDual(); mutate(b); const f = fixture({ env: DUAL, body: b });
+    assert.equal((await f.run()).reason, reason); assert.equal(f.state.post.length, 1);
+  });
+  await t.test('synced no coincide', () => { const b = goodDual(); b.synced = 3;
+    assert.throws(() => validateSyncResponse(200, b, authorizedScope(DUAL)), /partial-sync-result/); });
+  await t.test('tres resultados', () => { const b = goodDual(); b.results.push({ ...b.results[0], calendar_id: FOREIGN });
+    assert.throws(() => validateSyncResponse(200, b, authorizedScope(DUAL)), /unexpected-calendar/); });
+  await t.test('respuesta de dos calendarios con alcance de uno', () => assert.throws(() => validateSyncResponse(200, goodDual()), /server-scope-not-enforced/));
+});
+test('E7 409 previo a la escritura: motivo propio y circuito abierto', async () => {
+  const f = fixture({ env: DUAL, body: { ok: false }, http: 409 });
+  const r = await f.run(); assert.equal(r.reason, 'server-rejected-scope-before-write'); assert.equal(r.noPost, false);
+});
+test('E7 watchdog y canary: solo cuenta la marca del conjunto vigente', async () => {
+  const history = { total_count: 1, workflow_runs: [historyRun()] };
+  const run = (extra, job, kind = 'watchdog') => fixture({ kind, env: extra, history, jobs: { total_count: 1, jobs: [job] } }).run();
+  const ok = await run(DUAL, dualJob()); assert.equal(ok.state, 'healthy'); assert.equal(ok.scope, 'booking,airbnb');
+  for (const kind of ['guard', 'sync', 'watchdog']) {
+    assert.equal((await run(DUAL, invocationJob(), kind)).reason, 'scope-changed-without-rearming');
+    assert.equal((await run({}, dualJob(), kind)).reason, 'scope-changed-without-rearming');
+    assert.equal((await run({ ...DUAL, ICAL_AUTOMATION_MODE: 'canary' }, dualJob(), kind)).state, 'canary-complete');
+  }
+  const both = invocationJob(); both.steps.push({ name: POLICY.dualEffectiveStep, conclusion: 'success', completed_at: iso(NOW - 480_000) });
+  assert.equal((await run({}, both)).reason, 'contradictory-invocation-evidence');
+  assert.equal((await run(DUAL, dualJob({ conclusion: 'failure' }))).reason, 'circuit-open-previous-invocation');
+});
+test('E7 YAML: marcas excluyentes por alcance y variables en ambos workflows', () => {
+  const yaml = createRequire(import.meta.url)('js-yaml');
+  const load = f => yaml.load(readFileSync(`.github/workflows/${f}.yml`, 'utf8'));
+  const sync = load('ical-sync'), steps = sync.jobs.invoke.steps;
+  for (const w of [sync, load('ical-watchdog')]) for (const k of ['CHANNELS', 'AIRBNB_CALENDAR_ID'])
+    assert.equal(w.env[`ICAL_AUTOMATION_${k}`], `\${{ vars.ICAL_AUTOMATION_${k} }}`);
+  assert.match(steps.find(s => s.name === POLICY.effectiveStep).if, /scope == 'booking'$/);
+  assert.match(steps.find(s => s.name === POLICY.dualEffectiveStep).if, /effective == 'true' && .*scope == 'booking,airbnb'$/);
+  const out = []; emit({ state: 'effective', effective: true, scope: 'booking,airbnb' }, { GITHUB_OUTPUT: 'o' }, (_p, v) => out.push(v), () => {});
+  assert.match(out[0], /^scope=booking,airbnb$/m);
 });
