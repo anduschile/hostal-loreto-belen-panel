@@ -88,8 +88,8 @@ export default function IcalClient() {
         const messages: Record<string, string> = {
             link: "Confirmar que es la misma reserva. Se retirará solo el bloqueo duplicado; la reserva administrativa se conservará.",
             copy: "Confirmar que es una copia del evento seleccionado. Su ocupación dependerá del origen y no se reexportará.",
-            independent: "Confirmar que es una ocupación independiente, rechazando las coincidencias sugeridas. Podrá exportarse al otro canal.",
-            reopen: "Reabrir la revisión. Se conservará un bloqueo interno y se suspenderá su exportación.",
+            independent: "Confirmar que es una ocupación independiente, rechazando las coincidencias sugeridas. Seguirá bloqueada en el PANEL y en el otro canal.",
+            reopen: "Reabrir la revisión. Las fechas siguen bloqueadas en el PANEL y en el otro canal.",
             release: "Liberar el bloqueo retenido de este evento desaparecido del feed. La reserva administrativa no se modificará.",
         };
         if (!confirm(messages[action])) return;
@@ -162,7 +162,7 @@ export default function IcalClient() {
 
             <section aria-labelledby="ical-review-heading" className="rounded-lg border border-slate-300 bg-white p-4 space-y-3">
                 <h2 id="ical-review-heading" className="text-lg font-semibold">Conciliación e incidencias</h2>
-                <p className="text-sm text-slate-600">Las fechas solo sugieren coincidencias. Cada evento nuevo bloquea disponibilidad interna y necesita clasificación antes de exportarse. Esto no acredita que los canales comerciales estén sincronizados.</p>
+                <p className="text-sm text-slate-600">Las fechas solo sugieren coincidencias. Cada evento nuevo bloquea sus fechas en el PANEL y en el otro canal; clasificarlo confirma a qué reserva corresponde. Esto no acredita que los canales comerciales estén sincronizados.</p>
                 {!reviewAvailable ? <p role="alert" className="text-sm text-amber-800">La revisión todavía no está disponible en este entorno. La sincronización queda suspendida.</p> : reviews.length === 0 ? <p className="text-sm text-slate-500">Sin eventos para revisar.</p> : reviews.map((event) => (
                     <article key={event.id} className="rounded border border-slate-200 p-3 space-y-2 text-sm">
                         <p><b>{event.room_code} · {event.channel} · Evento {event.id}</b> · {fmtDay(event.start_date)} → {fmtDay(event.end_date)}</p>
@@ -256,7 +256,7 @@ function reviewLabel(value: string): string {
     return ({ pending: "Pendiente de revisión", independent: "Ocupación independiente", linked: "Conciliado con reserva", copy: "Copia confirmada", released: "Bloqueo liberado" } as Record<string, string>)[value] ?? value;
 }
 function issueLabel(value: string): string {
-    return ({ unreviewed: "Clasificación pendiente; no se exporta.", reservation_changed: "La reserva vinculada cambió. Se conserva la ocupación externa para revisión.", external_cancelled: "El evento externo desapareció; la reserva administrativa se conserva.", copy_origin_gone: "El origen desapareció. La copia confirmada no prolonga su bloqueo.", copy_dates_changed: "Las fechas de la copia difieren del origen; revisar la conexión externa.", copy_changed: "La relación de copia requiere una nueva revisión.", external_missing: "Evento desaparecido sin identidad resuelta: bloqueo retenido hasta revisión.", event_changed: "El evento confirmado cambió de fechas. Conserva su exportación; revisa las nuevas fechas y posibles conflictos.", reopened: "Revisión reabierta." } as Record<string, string>)[value] ?? "Incidencia pendiente de revisión.";
+    return ({ unreviewed: "Clasificación pendiente. Las fechas están protegidas; confirma a qué reserva corresponden.", reservation_changed: "La reserva vinculada cambió. Se conserva la ocupación externa para revisión.", external_cancelled: "El evento externo desapareció; la reserva administrativa se conserva.", copy_origin_gone: "El origen desapareció. La copia confirmada no prolonga su bloqueo.", copy_dates_changed: "Las fechas de la copia difieren del origen; revisar la conexión externa.", copy_changed: "La relación de copia requiere una nueva revisión.", external_missing: "Evento desaparecido sin identidad resuelta: bloqueo retenido hasta revisión.", event_changed: "El evento confirmado cambió de fechas. Conserva su exportación; revisa las nuevas fechas y posibles conflictos.", reopened: "Revisión reabierta." } as Record<string, string>)[value] ?? "Incidencia pendiente de revisión.";
 }
 function actionLabel(value: string): string {
     return ({ link: "Vínculo confirmado", copy: "Copia confirmada", independent: "Ocupación independiente confirmada", reopen: "Revisión reabierta", release: "Bloqueo liberado", block_restored: "Bloqueo técnico recuperado", feed_changed: "Cambio del evento externo", integrity_review: "Estado de integridad actualizado" } as Record<string, string>)[value] ?? "Acción registrada";

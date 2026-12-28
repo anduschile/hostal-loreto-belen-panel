@@ -63,7 +63,11 @@ La implementación asigna cada calendario a **una habitación concreta**. Eso es
 | `ICAL_CRON_TOKEN` (o `CRON_SECRET`) | ≥ 24 caracteres aleatorios | Habilita `/api/public/ical-cron` |
 | `ICAL_PUBLIC_BASE_URL` | `https://<dominio público>` (opcional) | Dominio con el que se muestran los enlaces de exportación (por omisión, el de la petición) |
 
-**Programada** — `GET|POST https://<dominio>/api/public/ical-cron` con `Authorization: Bearer <token>`. Salta calendarios sincronizados hace < 10 min y trabaja con un presupuesto de 50 s. Opciones: (a) Vercel Cron (`vercel.json` → `crons`, cada 30–60 min; **los planes sin Pro limitan la frecuencia**: verificar el plan; Vercel envía `Authorization: Bearer $CRON_SECRET`); (b) GitHub Actions / cron-job.org con `curl -H "Authorization: Bearer …"`. **No se modificó `vercel.json`** (límite de este trabajo). Frecuencia sugerida: cada 30 min.
+**Programada** — `POST https://<dominio>/api/public/ical-cron` con `Authorization: Bearer <token>`. Salta calendarios sincronizados hace < 10 min y trabaja con un presupuesto de 50 s. Opciones: (a) Vercel Cron (`vercel.json` → `crons`, cada 30–60 min; **los planes sin Pro limitan la frecuencia**: verificar el plan; Vercel envía `Authorization: Bearer $CRON_SECRET`); (b) GitHub Actions / cron-job.org con `curl -H "Authorization: Bearer …"`. **No se modificó `vercel.json`** (límite de este trabajo). Frecuencia sugerida: cada 30 min.
+
+> **INT-64E7:** la llamada programada exige un cuerpo JSON con el conjunto exacto de calendarios (`{"room_id":31,"calendars":[{"id":"…","channel":"booking"}]}`). Si los calendarios activos no coinciden o alguno se sincronizó hace menos de 10 min responde 409 y no escribe nada; sin cuerpo (también por `GET`) responde 400. Por eso Vercel Cron, que invoca por `GET`, ya no sirve como disparador.
+>
+> **LB-COORD-28:** con la migración `20261228140000_int64e7_proteccion_inmediata.sql`, un evento sin clasificar bloquea también en el otro canal. La automatización se detiene solo ante conflicto, `uncovered_nights > 0` (noche vendida sin cobertura en el PANEL) o respuesta inválida. `pending_review` avisa por correo y no detiene. Tolera hasta 1 feed vacío o 3 errores de lectura seguidos, sin tocar ocupación; al siguiente se detiene. Un feed con eventos ilegibles no se aplica. Reloj recomendado, no aplicado: `supabase/operacion/int64e7_disparador_activar.sql`.
 
 ## 6. Instrucciones para conectar los calendarios reales (cuando se autorice)
 

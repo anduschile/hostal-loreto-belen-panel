@@ -18,12 +18,17 @@ env:
   ICAL_AUTOMATION_MODE: ${{ vars.ICAL_AUTOMATION_MODE }}
   ICAL_AUTOMATION_APPROVED_SHA: ${{ vars.ICAL_AUTOMATION_APPROVED_SHA }}
   ICAL_AUTOMATION_ARMED_AT: ${{ vars.ICAL_AUTOMATION_ARMED_AT }}
+  ICAL_AUTOMATION_CHANNELS: ${{ vars.ICAL_AUTOMATION_CHANNELS }}
+  ICAL_AUTOMATION_AIRBNB_CALENDAR_ID: ${{ vars.ICAL_AUTOMATION_AIRBNB_CALENDAR_ID }}
   ICAL_OPERATION: ${{ inputs.operation }}
 jobs:
   watch:
     name: ICAL_WATCHDOG_H01
     if: github.repository == 'anduschile/hostal-loreto-belen-panel' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
+    environment: ical-watchdog-mail
+    # Los incidentes se avisan por correo explícito, no con las notificaciones nativas de fallo.
+    continue-on-error: true
     timeout-minutes: 3
     permissions:
       contents: read
@@ -33,10 +38,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-          sparse-checkout: scripts/ical-automation.mjs
+          sparse-checkout: |
+            scripts/ical-automation.mjs
+            scripts/ical-watchdog-mail.mjs
           sparse-checkout-cone-mode: false
           ref: ${{ github.sha }}
       - name: ICAL_OBSERVER_H01
         env:
           GH_READ_TOKEN: ${{ github.token }}
-        run: node scripts/ical-automation.mjs watchdog
+          ICAL_WATCHDOG_MAIL_ENABLED: ${{ vars.ICAL_WATCHDOG_MAIL_ENABLED }}
+          ICAL_WATCHDOG_MAIL_APPROVED_SHA: ${{ vars.ICAL_WATCHDOG_MAIL_APPROVED_SHA }}
+          ICAL_WATCHDOG_MAIL_TO: ${{ secrets.ICAL_WATCHDOG_MAIL_TO }}
+          ICAL_WATCHDOG_RESEND_API_KEY: ${{ secrets.ICAL_WATCHDOG_RESEND_API_KEY }}
+        run: node scripts/ical-watchdog-mail.mjs
