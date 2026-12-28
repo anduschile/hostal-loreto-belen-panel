@@ -187,6 +187,7 @@ export default function UsersPage() {
                                             inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium capitalize
                                             ${u.role === 'superadmin' ? 'bg-purple-100 text-purple-800' :
                         u.role === 'recepcion' ? 'bg-blue-100 text-blue-800' :
+                          u.role === 'supervisor' ? 'bg-emerald-100 text-emerald-800' :
                           'bg-gray-100 text-gray-800'}
                                         `}>
                       {u.role}
@@ -281,6 +282,7 @@ export default function UsersPage() {
                   onChange={e => setFormData({ ...formData, role: e.target.value })}
                 >
                   <option value="recepcion">Recepción</option>
+                  <option value="supervisor">Supervisor de Operaciones</option>
                   <option value="superadmin">Superadmin</option>
                   <option value="housekeeping">Housekeeping</option>
                   <option value="contabilidad">Contabilidad</option>

@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { useRouter } from "next/navigation";
 
 // Define UserRole
-export type UserRole = "superadmin" | "recepcion" | "housekeeping";
+export type UserRole = "superadmin" | "supervisor" | "recepcion" | "housekeeping";
 
 export type AuthUser = {
     id: string;
@@ -36,7 +36,7 @@ const NO_ACCESS_MESSAGE = "Usuario sin acceso al panel";
 // --- Cliente de Supabase para el navegador: la sesión vive en cookies (legibles por el servidor) ---
 let supabaseBrowserClient: SupabaseClient | null = null;
 
-function getSupabaseClient(): SupabaseClient {
+export function getSupabaseClient(): SupabaseClient {
     if (supabaseBrowserClient) return supabaseBrowserClient;
 
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;

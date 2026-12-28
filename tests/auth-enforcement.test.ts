@@ -110,7 +110,7 @@ const EXPECT: Record<string, string> = {
     "PATCH companies/[id]": "companies:write",
     "GET companies/[id]/terms": "companies:read",
     "PUT companies/[id]/terms": "companies:terms",
-    "DELETE companies/[id]": "companies:write",
+    "DELETE companies/[id]": "companies:discounts",
     "GET daybook": "daybook:read",
     "PUT daybook": "daybook:invoice",
     "GET guests": "guests:read",
@@ -146,8 +146,8 @@ const EXPECT: Record<string, string> = {
     "POST payments": "payments:write",
     "PUT payments": "payments:write",
     "DELETE payments": "payments:delete",
-    "GET quote-rates": "quotes:settings",
-    "PUT quote-rates": "quotes:settings",
+    "GET quote-rates": "quotes:rates",
+    "PUT quote-rates": "quotes:rates",
     "GET quote-settings": "quotes:settings",
     "PUT quote-settings": "quotes:settings",
     "GET quotes/context": "quotes:read",
@@ -197,7 +197,7 @@ const EXPECT: Record<string, string> = {
     "POST rooms/status": "rooms:status",
     "GET public-rates": "publicrates:read",
     "PUT public-rates": "publicrates:write",
-    "DELETE public-rates": "publicrates:write",
+    "DELETE public-rates": "publicrates:clear",
     "GET stats/dashboard": "dashboard:read",
     "GET users": "users:admin",
     "POST users": "users:admin",
@@ -266,6 +266,7 @@ const SESSIONS: { label: string; user: typeof state.user; profile: Prof; role: s
     { label: "superadmin", user: { id: "u1" }, profile: P("superadmin"), role: "superadmin" },
     { label: "recepcion", user: { id: "u1" }, profile: P("recepcion"), role: "recepcion" },
     { label: "housekeeping", user: { id: "u1" }, profile: P("housekeeping"), role: "housekeeping" },
+    { label: "supervisor", user: { id: "u1" }, profile: P("supervisor"), role: "supervisor" },
 ];
 void ROLES;
 
@@ -312,15 +313,15 @@ test("housekeeping: SOLO /api/housekeeping (GET y POST); todo lo demás es 403",
 });
 
 test("recepción conserva todo lo operativo; solo pierde lo administrativo que ya tenía vedado", async () => {
-    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin", "publicrates:write"]); // las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera; publicrates:write es NUEVA (LB-TAR-01)
+    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin", "publicrates:write", "publicrates:clear", "quotes:rates", "companies:discounts"]); // companies:discounts se evalúa aparte; las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera; publicrates:write es NUEVA (LB-TAR-01)
     for (const [key, perm] of Object.entries(EXPECT)) {
         const { can } = await import("../src/lib/auth/permissions");
-        assert.equal(can("recepcion", perm), !admin.has(perm), key);
+        assert.equal(can("recepcion", perm), perm === "companies:discounts" || !admin.has(perm), key);
         assert.equal(can("superadmin", perm), true, key);
     }
     // Las que ya eran solo superadmin antes de H-03 siguen siéndolo
     for (const k of ["GET users", "POST users", "PATCH users/[id]", "DELETE users/[id]", "GET quote-rates", "PUT quote-rates", "GET quote-settings", "PUT quote-settings"]) {
-        assert.ok(EXPECT[k] === "users:admin" || EXPECT[k] === "quotes:settings", k);
+        assert.ok(EXPECT[k] === "users:admin" || EXPECT[k] === "quotes:settings" || EXPECT[k] === "quotes:rates", k);
     }
 });
 

@@ -19,14 +19,21 @@ export async function getRates(): Promise<RateTable> {
     return rates;
 }
 
-export async function saveRates(rates: Partial<RateTable>) {
-    const rows = OCCUPANCIES.filter((o) => rates[o] !== undefined).map((o) => ({
-        occupancy: o,
-        net_rate: Math.max(0, Math.round(Number(rates[o]) || 0)),
-        updated_at: new Date().toISOString(),
-    }));
-    const { error } = await createClient().from("hostal_quote_rates").upsert(rows, { onConflict: "occupancy" });
+/** LB-COORD-32: escribe con responsable e historial, y solo si los valores siguen siendo los vistos (`expected`). */
+export async function saveRates(rates: Partial<RateTable>, expected: Partial<RateTable>, actor: string) {
+    const next = Object.fromEntries(OCCUPANCIES.filter((o) => rates[o] !== undefined).map((o) => [o, Math.max(0, Math.round(Number(rates[o]) || 0))]));
+    const { error } = await createClient().rpc("hostal_admin_save_quote_rates", { p_rates: next, p_expected: expected, p_actor: actor });
     if (error) throw new Error(error.message);
+}
+
+export async function getRatesHistory(limit = 30) {
+    const { data, error } = await createClient()
+        .from("hostal_quote_rates_history")
+        .select("id, occupancy, old_net_rate, new_net_rate, actor, changed_at")
+        .order("changed_at", { ascending: false })
+        .limit(limit);
+    if (error) throw new Error(error.message);
+    return data ?? [];
 }
 
 export async function getSettings(): Promise<QuoteSettings> {

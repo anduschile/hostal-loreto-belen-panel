@@ -18,6 +18,8 @@ import { guardCheckout, guardCreateAsCheckedOut, recordHistoricalCreate } from "
 import { actorRef } from "@/lib/docs/actor";
 import { VERSION_CONFLICT_CODE, VERSION_CONFLICT_MESSAGE, VERSION_REQUIRED_CODE, isVersionConflict, parseExpectedVersion, sameVersion } from "@/lib/reservations/version";
 import { applyParticularPricing } from "@/lib/public-rates/applyParticularPricing";
+import { decideEditPrice } from "@/lib/reservations/priceLock";
+import { companySnapshots, fetchStoredPrice, officialNightlyRate, recordPriceException } from "@/lib/reservations/priceState";
 
 /** PANEL-55 C: 409 con código identificable; no se escribió nada. */
 function versionConflictResponse() {
@@ -129,6 +131,10 @@ export async function POST(req: Request) {
                       : null,
         });
         parsed.total_price = pricing.total_price ?? parsed.total_price;
+        // LB-COORD-32: un bloqueo no lleva precio (evita fijarlo y después convertirlo en reserva).
+        if (auth.role !== "superadmin" && parsed.status === "blocked") parsed.total_price = 0;
+        // LB-COORD-32: las condiciones del convenio salen de la base, no del navegador.
+        Object.assign(parsed, await companySnapshots(parsed.company_id));
         if (pricing.info.applied && pricing.info.overridden) {
             parsed.notes = appendNote(
                 parsed.notes,
@@ -139,6 +145,14 @@ export async function POST(req: Request) {
         }
 
         const created = await createReservation(parsed, { overlapActor: "actor" in guard ? guard.actor : null });
+        if (pricing.info.applied && pricing.info.overridden) {
+            // La nota de la reserva ya quedó escrita con ella; este registro aparte no debe deshacer un alta hecha.
+            try {
+                await recordPriceException({ reservation_id: created.id, actor: await actorRef(auth.user), old_total: pricing.info.canonical_total_clp, new_total: pricing.info.effective_total_clp, reason: String(body.price_override_reason) });
+            } catch (e) {
+                console.error((e as Error).message);
+            }
+        }
         const histVerification = "reason" in direct && direct.reason ? await recordHistoricalCreate(created.id, direct.reason as string, () => actorRef(auth.user)) : null;
 
         // --- TRIGGER PAGOS EXTERNOS ---
@@ -198,6 +212,33 @@ export async function PUT(req: Request) {
         if ("error" in src) return NextResponse.json({ ok: false, error: src.error }, { status: 403 });
         parsed.source = src.source;
 
+        // LB-COORD-32: candado tarifario. El importe acordado se conserva; ver lib/reservations/priceLock.
+        const stored = await fetchStoredPrice(parsed.id);
+        if (!stored) return NextResponse.json({ ok: false, error: "reserva_inexistente" }, { status: 404 });
+        const nightsOf = (ci: unknown, co: unknown) => nightsBetweenISO(String(ci).slice(0, 10), String(co).slice(0, 10));
+        const nextPrice = { fulfillment_type: parsed.fulfillment_type, company_id: parsed.company_id ?? null, status: parsed.status, source: parsed.source, room_id: parsed.room_id, nights: nightsOf(parsed.check_in, parsed.check_out) };
+        const requested = body.total_price === undefined ? undefined : parsed.total_price;
+        const price = decideEditPrice({
+            isSuperadmin: auth.role === "superadmin",
+            stored: {
+                total_price: stored.total_price === null || stored.total_price === undefined ? null : Number(stored.total_price),
+                nights: stored.nights ?? (prev.check_in && prev.check_out ? nightsOf(prev.check_in, prev.check_out) : 0),
+                fulfillment_type: prev.fulfillment_type, company_id: prev.company_id, status: prev.status, source: prev.source, room_id: prev.room_id,
+            },
+            next: nextPrice,
+            requested,
+            officialNightly: requested === undefined || requested === Number(stored.total_price ?? 0) ? null : await officialNightlyRate(parsed.room_id),
+            reason: typeof body.price_override_reason === "string" ? body.price_override_reason : null,
+        });
+        if (price.ok === false) {
+            return NextResponse.json({ ok: false, error: price.message, code: price.code, allowed_totals: price.allowed }, { status: price.status });
+        }
+        (parsed as { total_price: number | null }).total_price = price.total;
+        const sameCompany = (stored.company_id ?? null) === (parsed.company_id ?? null);
+        Object.assign(parsed, sameCompany
+            ? { company_name_snapshot: stored.company_name_snapshot, discount_type_snapshot: stored.discount_type_snapshot, discount_value_snapshot: stored.discount_value_snapshot, credit_days_snapshot: stored.credit_days_snapshot }
+            : await companySnapshots(parsed.company_id));
+
         // LB-EMP-02A: el formulario también puede poner «checked_out»: misma comprobación documental, validada en el servidor.
         const gate = await guardCheckout({
             reservationId: parsed.id, prevStatus: prev?.status, nextStatus: parsed.status,
@@ -225,6 +266,14 @@ export async function PUT(req: Request) {
                 durationChanged = nightsBetweenISO(pIn, pOut) !== nightsBetweenISO(nIn, nOut);
                 parsed.notes = appendNote(parsed.notes, buildDatesEditNote({ check_in: pIn, check_out: pOut }, { check_in: nIn, check_out: nOut }, await actorRef(auth.user)));
             }
+        }
+
+        if (price.exception) {
+            // Falla cerrado: sin registro de la autorización no se escribe el precio.
+            const actor = await actorRef(auth.user);
+            const reason = String(body.price_override_reason).trim();
+            await recordPriceException({ reservation_id: parsed.id, actor, old_total: stored.total_price, new_total: price.total, reason });
+            parsed.notes = appendNote(parsed.notes, `Cambio de precio autorizado por ${actor}: ${reason} ($${stored.total_price ?? 0} → $${price.total}).`);
         }
 
         const updated = await updateReservation(parsed.id, parsed, { overlapActor: "actor" in guard ? guard.actor : null, expectedUpdatedAt: expectedVersion });

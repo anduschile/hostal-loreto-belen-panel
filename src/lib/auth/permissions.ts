@@ -9,17 +9,19 @@
 // Principios: denegar por defecto (rol desconocido, nulo o permiso inexistente => false);
 // el rol NUNCA viene del navegador: se lee en el servidor (hostal_users) en lib/auth/server.ts.
 
-export const PANEL_ROLES = ["superadmin", "recepcion", "housekeeping"] as const;
+export const PANEL_ROLES = ["superadmin", "supervisor", "recepcion", "housekeeping"] as const;
 export type PanelRole = (typeof PANEL_ROLES)[number];
 
 export function isPanelRole(value: unknown): value is PanelRole {
     return typeof value === "string" && (PANEL_ROLES as readonly string[]).includes(value);
 }
 
-const ALL: readonly PanelRole[] = ["superadmin", "recepcion", "housekeeping"];
-const FRONT: readonly PanelRole[] = ["superadmin", "recepcion"]; // atención de huéspedes
+const ALL: readonly PanelRole[] = ["superadmin", "supervisor", "recepcion", "housekeeping"];
+const FRONT: readonly PanelRole[] = ["superadmin", "supervisor", "recepcion"]; // atención de huéspedes
 const ADMIN: readonly PanelRole[] = ["superadmin"];
-const FLOOR: readonly PanelRole[] = ["superadmin", "recepcion", "housekeeping"]; // solo tareas de limpieza
+const SUPERVISION: readonly PanelRole[] = ["superadmin", "supervisor"]; // LB-COORD-32: tarifas y ajustes documentales
+const DESK: readonly PanelRole[] = ["superadmin", "recepcion"]; // LB-COORD-32: lo que recepción conserva y el supervisor no tiene
+const FLOOR: readonly PanelRole[] = ["superadmin", "supervisor", "recepcion", "housekeeping"]; // solo tareas de limpieza
 
 /** Permiso => roles autorizados (propuesta). */
 export const PERMISSIONS = {
@@ -53,7 +55,8 @@ export const PERMISSIONS = {
     "menus:write": FRONT,
     "meals:write": FRONT,
     "rooms:status": FRONT, // estado de la habitación (disponible/ocupada/mantenimiento/fuera de servicio) = disponibilidad comercial
-    "rooms:write": FRONT, // alta/edición completa (código, capacidad, tarifa)
+    "rooms:write": DESK, // alta/edición completa (código, capacidad, tarifa referencial)
+    "companies:discounts": DESK, // LB-COORD-32: descuentos, convenios, crédito y baja de empresas
     "ical:sync": FRONT, // LB-35: lanzar una sincronización manual (no cambia la configuración)
     "housekeeping:write": FLOOR,
     // Eliminación
@@ -65,11 +68,13 @@ export const PERMISSIONS = {
     "meals:delete": FRONT,
     // Administrativos
     "users:admin": ADMIN,
-    "quotes:settings": ADMIN,
+    "quotes:settings": ADMIN, // ajustes del cotizador (vigencia, modo, condiciones)
+    "quotes:rates": SUPERVISION, // LB-COORD-32: tarifas del cotizador, con historial
     "companies:terms": ADMIN, // LB-EMP-01A: condiciones comerciales y documentales por empresa (configuración sensible)
-    "docs:adjust": ADMIN, // LB-EMP-02A: ajuste justificado de los requisitos documentales de una operación
+    "docs:adjust": SUPERVISION, // LB-EMP-02A: ajuste justificado de los requisitos documentales de una operación
     "ical:admin": ADMIN, // LB-35: URL privadas de importación/exportación, activar/desactivar calendarios (configuración sensible)
-    "publicrates:write": ADMIN, // LB-TAR-01/WEB-67A: editar la tarifa pública (configuración sensible, igual trato que quotes:settings)
+    "publicrates:write": SUPERVISION, // LB-TAR-01/WEB-67A: editar la tarifa pública
+    "publicrates:clear": ADMIN, // LB-COORD-32: retirar una tarifa deja el precio libre
     "audit:read": ADMIN,
     // Sesión propia
     "session:me": ALL,
@@ -98,7 +103,7 @@ export const PAGE_PERMISSIONS = {
     "/panel/empresas": "companies:read",
     "/panel/documentos": "docs:read", // LB-EMP-02A: control documental de salidas
     "/panel/cotizaciones": "quotes:read",
-    "/panel/cotizaciones/tarifas": "quotes:settings",
+    "/panel/cotizaciones/tarifas": "quotes:rates",
     "/panel/cotizaciones/tarifas-publicas": "publicrates:write",
     "/panel/pagos": "payments:read",
     "/panel/menus": "menus:read",
@@ -107,6 +112,7 @@ export const PAGE_PERMISSIONS = {
     "/panel/habitaciones": "rooms:read",
     "/panel/calendarios-externos": "ical:read", // LB-35: sincronización iCal con Booking y Airbnb
     "/panel/housekeeping": "housekeeping:read",
+    "/panel/mi-cuenta": "session:me", // LB-COORD-32: cambio de contraseña propia
     "/panel/usuarios": "users:admin",
     "/panel/auditoria": "audit:read",
 } as const satisfies Record<string, Permission>;
@@ -116,6 +122,7 @@ export type PanelPage = keyof typeof PAGE_PERMISSIONS;
 /** Página de inicio de cada rol: siempre una página que ese rol puede ver (evita bucles de redirección). */
 export const ROLE_HOME: Record<PanelRole, PanelPage> = {
     superadmin: "/panel",
+    supervisor: "/panel",
     recepcion: "/panel",
     housekeeping: "/panel/housekeeping",
 };

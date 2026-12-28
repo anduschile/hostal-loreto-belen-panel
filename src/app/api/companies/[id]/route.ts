@@ -1,4 +1,6 @@
 import { requirePermission } from "@/lib/auth/server";
+import { can } from "@/lib/auth/permissions";
+import { COMMERCIAL_FIELDS, changesCommercialTerms } from "@/lib/companies/commercialTerms";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { companyUpdateSchema, parsePositiveId, discountError } from "@/lib/validators/companies";
@@ -22,6 +24,22 @@ export async function PATCH(
         const parsed = companyUpdateSchema.safeParse(body);
         if (!parsed.success) {
             return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos", details: parsed.error.flatten() }, { status: 400 });
+        }
+
+        // LB-COORD-32: sin el permiso de convenios no se cambia descuento, crédito, precios ni vigencia.
+        if (!can(auth.role, "companies:discounts")) {
+            const { data: stored, error: storedErr } = await supabase
+                .from("hostal_companies")
+                .select("discount_type, discount_value, credit_days, precio_preferencial, precio_normal, is_active")
+                .eq("id", id)
+                .maybeSingle();
+            if (storedErr) throw storedErr;
+            if (!stored) return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
+            if (changesCommercialTerms(stored, parsed.data)) {
+                return NextResponse.json({ error: "No tiene permiso para modificar descuentos ni convenios." }, { status: 403 });
+            }
+            // Lo que no cambió no se reescribe.
+            for (const k of COMMERCIAL_FIELDS) delete (parsed.data as Record<string, unknown>)[k];
         }
 
         // Descuento parcial: si llega solo tipo o solo valor, se valida la combinación efectiva con lo guardado.
@@ -80,7 +98,7 @@ export async function DELETE(
     req: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
-    const auth = await requirePermission("companies:write");
+    const auth = await requirePermission("companies:discounts");
     if ("response" in auth) return auth.response;
 
     try {

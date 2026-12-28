@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, Loader2, Settings } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { can } from "@/lib/auth/permissions";
 import QuoteForm, { type FormCompany, type FormSettings } from "@/components/quotes/QuoteForm";
 import { DEFAULT_CONDITIONS, DEFAULT_VALIDITY_DAYS, QUOTE_STATUSES, emptyRates, formatQuoteCode, formatListDate, formatDateDMY, type RateTable } from "@/lib/quotes/calc";
 import type { QuoteRow } from "@/lib/quotes/service";
@@ -73,10 +74,10 @@ function CotizacionesInner() {
             <div className="flex items-center justify-between">
                 <h1 className="text-2xl font-bold text-slate-800">Cotizaciones</h1>
                 <div className="flex gap-2">
-                    {role === "superadmin" && (
+                    {can(role, "quotes:rates") && (
                         <Link href="/panel/cotizaciones/tarifas" className="px-3 py-2 border border-slate-300 rounded-md text-sm text-slate-600 hover:bg-slate-50 inline-flex items-center gap-2"><Settings size={16} /> Tarifas</Link>
                     )}
-                    {role === "superadmin" && (
+                    {can(role, "publicrates:write") && (
                         <Link href="/panel/cotizaciones/tarifas-publicas" className="px-3 py-2 border border-slate-300 rounded-md text-sm text-slate-600 hover:bg-slate-50 inline-flex items-center gap-2"><Settings size={16} /> Tarifas públicas</Link>
                     )}
                     <button onClick={() => setForm({ mode: "create", quote: null })} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-sm font-medium inline-flex items-center gap-2"><Plus size={16} /> Nueva cotización</button>

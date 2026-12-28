@@ -142,6 +142,7 @@ export default function Sidebar() {
                                 {user?.full_name?.split(" ")[0] || "Usuario"}
                             </span>
                             <span className="text-xs text-slate-500 capitalize">{role || "Cargando..."}</span>
+                            <a href="/panel/mi-cuenta" className="text-xs text-slate-400 hover:text-slate-200">Cambiar contraseña</a>
                         </div>
 
                         <button

@@ -5,12 +5,16 @@ import { HostalRoom } from "@/types/hostal";
 import RoomCard from "./RoomCard";
 import RoomFormModal from "@/components/habitaciones/RoomFormModal";
 import { toast } from "sonner";
+import { useAuth } from "@/contexts/AuthContext";
+import { can } from "@/lib/auth/permissions";
 
 type Props = {
     initialRooms: HostalRoom[];
 };
 
 export default function RoomsGrid({ initialRooms }: Props) {
+    const { role } = useAuth();
+    const canWrite = can(role, "rooms:write"); // LB-COORD-32: el supervisor solo cambia estados
     const [rooms, setRooms] = useState<HostalRoom[]>(initialRooms);
     const [editingRoom, setEditingRoom] = useState<HostalRoom | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -157,12 +161,12 @@ export default function RoomsGrid({ initialRooms }: Props) {
                     </p>
                 </div>
 
-                <button
+                {canWrite && (<button
                     onClick={openNewRoom}
                     className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold shadow hover:bg-blue-700 transition-colors"
                 >
                     + Nueva habitación
-                </button>
+                </button>)}
             </div>
 
             {/* Resumen pequeño */}
@@ -178,6 +182,7 @@ export default function RoomsGrid({ initialRooms }: Props) {
                         key={room.id}
                         room={room}
                         onEdit={openEditRoom}
+                        canWrite={canWrite}
                         onUpdateStatus={handleUpdateStatus}
                     />
                 ))}

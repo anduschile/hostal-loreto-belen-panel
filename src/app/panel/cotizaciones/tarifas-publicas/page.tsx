@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Loader2, AlertTriangle, ArrowLeft, Info } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { can } from "@/lib/auth/permissions";
 import { ROOM_TYPES, type PublicRoomType } from "@/lib/public-api/schema";
 
 const ROOM_TYPE_LABELS: Record<PublicRoomType, string> = {
@@ -33,8 +34,8 @@ export default function TarifasPublicasPage() {
 
     useEffect(() => {
         if (authLoading) return;
-        if (!user || role !== "superadmin") {
-            toast.error("Solo administradores pueden editar las tarifas públicas.");
+        if (!user || !can(role, "publicrates:write")) {
+            toast.error("No tiene permiso para editar las tarifas públicas.");
             router.replace("/panel/cotizaciones");
             return;
         }
@@ -82,7 +83,7 @@ export default function TarifasPublicasPage() {
             const r = await fetch("/api/public-rates", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ room_type: type, rate_clp: rate }),
+                body: JSON.stringify({ room_type: type, rate_clp: rate, expected_rate_clp: rates[type]?.nightly_rate_clp ?? null }),
             });
             const rj = await r.json();
             if (!rj.ok) throw new Error(rj.error || "No se pudo guardar.");
@@ -161,13 +162,13 @@ export default function TarifasPublicasPage() {
                             >
                                 Guardar
                             </button>
-                            <button
+                            {can(role, "publicrates:clear") && (<button
                                 onClick={() => clear(t)}
                                 disabled={savingType === t || !row}
                                 className="px-3 py-2 border border-slate-300 rounded-md text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40"
                             >
                                 Retirar
-                            </button>
+                            </button>)}
                             {!row && <span className="text-amber-600 text-xs inline-flex items-center gap-1"><AlertTriangle size={14} /> sin tarifa configurada</span>}
                             {row && (
                                 <span className="text-xs text-slate-400">

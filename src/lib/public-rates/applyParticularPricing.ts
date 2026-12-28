@@ -22,6 +22,7 @@
 // (reserva #373: $90.000 se tecleó queriendo decir "por noche" y el sistema lo tomó como total
 // de 2 noches).
 
+import { OTA_SOURCES } from "@/lib/reservations/priceLock";
 import { createClient } from "@/lib/supabase/server";
 import { nightsBetweenISO } from "@/lib/reservations/move";
 import { ROOM_TYPES } from "@/lib/public-api/schema";
@@ -41,7 +42,6 @@ export type ParticularPricingInfo =
       }
     | { applied: false; reason: "no_aplica" | "sin_tarifa_configurada" };
 
-const OTA_SOURCES = new Set(["booking", "airbnb", "expedia"]);
 
 export async function applyParticularPricing(params: {
     roomId: number | null | undefined;

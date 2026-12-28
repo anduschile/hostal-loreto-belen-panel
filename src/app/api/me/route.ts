@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, getUserProfile } from "@/lib/auth/server";
+import { isPanelRole } from "@/lib/auth/permissions";
 
 export const dynamic = "force-dynamic";
-
-const VALID_ROLES = ["superadmin", "recepcion", "housekeeping"];
 
 // GET /api/me -> { full_name, role } del usuario de la sesión.
 // 401 sin sesión; 403 si no tiene fila activa en hostal_users o su rol no es válido.
@@ -14,7 +13,7 @@ export async function GET() {
     }
 
     const profile = await getUserProfile(user.id);
-    if (!profile || !profile.is_active || !profile.role || !VALID_ROLES.includes(profile.role)) {
+    if (!profile || !profile.is_active || !isPanelRole(profile.role)) {
         return NextResponse.json({ error: "Usuario sin acceso al panel" }, { status: 403 });
     }
 

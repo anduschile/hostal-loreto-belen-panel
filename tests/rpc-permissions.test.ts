@@ -88,6 +88,12 @@ test("ningún código de navegador ni de otro módulo llama a .rpc() con la clav
         // solo service_role; migración 20261216120000, APLICADA en testing el 16-12-2026 —
         // confirmado vía Fase 5F — más la incremental 20261216210000 que agrega el candado por
         // tipo sobre las funciones administrativas, también autorizada en Fase 5F).
+        // LB-COORD-32: tarifas del cotizador (RPC hostal_admin_save_quote_rates, solo service_role; migración 20261229120000).
+        if (rel === "lib/quotes/repository.ts") {
+            assert.match(src, /from "\.\.\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
+            assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);
+            continue;
+        }
         if (rel === "lib/public-rates/repository.ts") {
             assert.match(src, /from "@\/lib\/supabase\/server"/, `.rpc() sin cliente de servidor: ${rel}`);
             assert.doesNotMatch(src, /"use client"|createBrowserClient|NEXT_PUBLIC_SUPABASE_ANON_KEY/);

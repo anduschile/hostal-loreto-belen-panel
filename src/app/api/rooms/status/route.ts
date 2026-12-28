@@ -1,4 +1,5 @@
 import { requirePermission } from "@/lib/auth/server";
+import { can } from "@/lib/auth/permissions";
 import { NextResponse } from "next/server";
 import { updateRoom } from "@/lib/data/rooms";
 
@@ -15,6 +16,11 @@ export async function POST(req: Request) {
                 { ok: false, error: "Falta id o status" },
                 { status: 400 }
             );
+        }
+
+        // LB-COORD-32: archivar retira la habitación; exige permiso de modificar habitaciones.
+        if (/^(archivad|archived|inactiv)/i.test(String(status ?? "")) && !can(auth.role, "rooms:write")) {
+            return NextResponse.json({ ok: false, error: "No tiene permiso para archivar habitaciones." }, { status: 403 });
         }
 
         await updateRoom(Number(id), { status });

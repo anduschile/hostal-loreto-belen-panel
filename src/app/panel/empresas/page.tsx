@@ -57,7 +57,7 @@ export default function CompaniesPage() {
 
     useEffect(() => {
         if (!authLoading) {
-            if (!user || (role !== "superadmin" && role !== "recepcion")) {
+            if (!user || !can(role, "companies:read")) {
                 toast.error("No tienes permisos para ver esta sección.");
                 router.replace("/panel/libro-dia");
             } else {
@@ -231,13 +231,13 @@ export default function CompaniesPage() {
                                     </td>
                                     <td className="px-6 py-4 text-right">
                                         <div className="flex items-center justify-end gap-2">
-                                            <button
+                                            {can(role, "companies:discounts") && (<button
                                                 onClick={() => handleToggleActive(c)}
                                                 className={`p-1.5 rounded-md transition-colors ${c.is_active ? "text-green-600 hover:bg-green-50" : "text-gray-400 hover:bg-gray-100"}`}
                                                 title={c.is_active ? "Desactivar" : "Activar"}
                                             >
                                                 {c.is_active ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
-                                            </button>
+                                            </button>)}
                                             {docControl && (
                                                 <button
                                                     onClick={() => setTermsCompany({ id: c.id, name: c.name })}
@@ -314,6 +314,7 @@ export default function CompaniesPage() {
                                         min="0"
                                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                                         value={formData.credit_days}
+                                        disabled={!can(role, "companies:discounts")}
                                         onChange={e => setFormData({ ...formData, credit_days: parseInt(e.target.value) || 0 })}
                                     />
                                 </div>
@@ -337,7 +338,7 @@ export default function CompaniesPage() {
                                 </div>
                             </div>
 
-                            <div className="border-t border-gray-100 pt-4">
+                            <fieldset disabled={!can(role, "companies:discounts")} className="border-t border-gray-100 pt-4">
                                 <h4 className="text-sm font-medium text-gray-900 mb-3">Condiciones Comerciales</h4>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div>
@@ -387,7 +388,7 @@ export default function CompaniesPage() {
                                         />
                                     </div>
                                 </div>
-                            </div>
+                            </fieldset>
 
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-1">Notas Internas</label>

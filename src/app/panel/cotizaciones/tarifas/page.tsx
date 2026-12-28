@@ -10,6 +10,7 @@ import {
     OCCUPANCIES, OCCUPANCY_LABELS, DEFAULT_CONDITIONS, emptyRates, toNetRate, withIva,
     type Occupancy, type RateInputMode, type RateTable,
 } from "@/lib/quotes/calc";
+import { can } from "@/lib/auth/permissions";
 
 // Aviso de demostración. Para quitarlo: poner SHOW_DEMO_RATES_NOTICE en false (o borrar este bloque y su uso).
 const SHOW_DEMO_RATES_NOTICE = true;
@@ -22,6 +23,8 @@ const digits = (s: string) => Number(s.replace(/\D/g, "")) || 0;
 export default function TarifasPage() {
     const { user, role, loading: authLoading } = useAuth();
     const router = useRouter();
+    const canSettings = can(role, "quotes:settings"); // vigencia, modo y condiciones: solo superadmin
+    const [history, setHistory] = useState<{ id: number; occupancy: string; old_net_rate: number | null; new_net_rate: number; actor: string; changed_at: string }[]>([]);
     const [mode, setMode] = useState<RateInputMode>("con_iva"); // por defecto: los valores incluyen IVA
     const [saved, setSaved] = useState<RateTable>(emptyRates()); // neto guardado en BD
     const [vals, setVals] = useState<Record<Occupancy, number>>({ single: 0, doble: 0, triple: 0, cuadruple: 0 }); // lo que se ve en los campos
@@ -38,16 +41,16 @@ export default function TarifasPage() {
 
     useEffect(() => {
         if (authLoading) return;
-        if (!user || role !== "superadmin") {
-            toast.error("Solo administradores pueden ver las tarifas.");
+        if (!user || !can(role, "quotes:rates")) {
+            toast.error("No tiene permiso para ver las tarifas.");
             router.replace("/panel/cotizaciones");
             return;
         }
         (async () => {
             try {
-                const [r, s] = await Promise.all([fetch("/api/quote-rates"), fetch("/api/quote-settings")]);
-                const rj = await r.json(), sj = await s.json();
-                if (rj.ok) { setSaved(rj.data); setVals(toDisplay(rj.data, "con_iva")); }
+                const [r, s] = await Promise.all([fetch("/api/quote-rates?history=1"), canSettings ? fetch("/api/quote-settings") : null]);
+                const rj = await r.json(), sj = s ? await s.json() : { ok: false };
+                if (rj.ok) { setSaved(rj.data); setVals(toDisplay(rj.data, "con_iva")); setHistory(rj.history ?? []); }
                 if (sj.ok) {
                     setValidity(String(sj.data.validity_days));
                     setProvisional(sj.data.validity_provisional);
@@ -75,16 +78,18 @@ export default function TarifasPage() {
         try {
             const net = Object.fromEntries(OCCUPANCIES.map((o) => [o, netOf(vals[o])])) as RateTable;
             const [a, b] = await Promise.all([
-                fetch("/api/quote-rates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(net) }),
-                fetch("/api/quote-settings", {
+                fetch("/api/quote-rates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...net, expected: saved }) }),
+                !canSettings ? null : fetch("/api/quote-settings", {
                     method: "PUT", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ validity_days: Number(validity), mode: qMode, default_conditions: conditions }),
                 }),
             ]);
-            const aj = await a.json(), bj = await b.json();
+            const aj = await a.json(), bj = b ? await b.json() : { ok: true, data: null };
             if (!aj.ok || !bj.ok) throw new Error(aj.error || bj.error);
             setSaved(aj.data);
-            setProvisional(bj.data.validity_provisional);
+            if (bj.data) setProvisional(bj.data.validity_provisional);
+            const h = await (await fetch("/api/quote-rates?history=1")).json();
+            if (h.ok) setHistory(h.history ?? []);
             toast.success("Tarifas guardadas");
         } catch (err: any) {
             toast.error(err.message || "No se pudo guardar.");
@@ -147,7 +152,16 @@ export default function TarifasPage() {
                 })}
             </section>
 
-            <section className="bg-white rounded-lg border border-slate-200 p-5 space-y-4">
+            {history.length > 0 && (
+                <section className="bg-white rounded-lg border border-slate-200 p-5 space-y-1 text-xs text-slate-600">
+                    <h2 className="font-semibold text-slate-700 text-sm">Últimos cambios (neto)</h2>
+                    {history.map((h) => (
+                        <p key={h.id}>{new Date(h.changed_at).toLocaleString("es-CL")} · {h.occupancy}: {money(Number(h.old_net_rate ?? 0))} → {money(Number(h.new_net_rate))} · {h.actor}</p>
+                    ))}
+                </section>
+            )}
+
+            {canSettings && (<section className="bg-white rounded-lg border border-slate-200 p-5 space-y-4">
                 <h2 className="font-semibold text-slate-700">Configuración</h2>
                 <div className="flex items-center gap-3">
                     <label className="w-40 text-sm text-slate-600">Vigencia (días)</label>
@@ -166,7 +180,7 @@ export default function TarifasPage() {
                     <label className="text-sm text-slate-600">Condiciones iniciales (una por línea)</label>
                     <textarea rows={4} value={conditions} onChange={(e) => setConditions(e.target.value)} className="mt-1 w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
                 </div>
-            </section>
+            </section>)}
 
             {/* Barra fija al pie: Guardar siempre visible */}
             <div className="fixed bottom-0 left-0 right-0 md:left-64 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-6 py-3 flex items-center justify-end gap-3">

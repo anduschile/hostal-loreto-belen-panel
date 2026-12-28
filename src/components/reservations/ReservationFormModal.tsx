@@ -194,8 +194,25 @@ export default function ReservationFormModal({
         formBillingType === "particular" &&
         !["booking", "airbnb", "expedia"].includes(formSource);
 
+    // LB-COORD-32: al editar, el total acordado solo lo cambia un superadmin (con motivo). El servidor lo exige igual.
+    const storedTotal = reservationToEdit ? Number((reservationToEdit as any).total_price ?? 0) : 0;
+    const priceLocked = !!reservationToEdit && !isSuperadmin && storedTotal > 0;
+    const editIsParticular = !!reservationToEdit && !(reservationToEdit as any).company_id && !formCompanyId && formFulfillmentType === "INTERNAL"
+        && !["booking", "airbnb", "expedia"].includes(formSource);
+    const totalOptions = (() => {
+        if (!editIsParticular || nights <= 0 || (storedTotal > 0 && (!durationChanged || originalNights === null))) return [] as { label: string; value: number }[];
+        const room = rooms.find((r: any) => String(r.id) === String(formRoomId));
+        const official = room && publicRates ? publicRates[room.room_type] : null;
+        if (storedTotal <= 0) return official ? [{ label: "Tarifa oficial", value: official * nights }] : []; // primer precio
+        if (originalNights === null) return [];
+        const out = [{ label: "Conservar", value: storedTotal }];
+        if (storedTotal % originalNights === 0) out.push({ label: "Tarifa acordada", value: (storedTotal / originalNights) * nights });
+        if (official) out.push({ label: "Tarifa oficial", value: official * nights });
+        return out;
+    })();
+
     useEffect(() => {
-        if (!isOpen || !isParticularDirectCreate || publicRates) return;
+        if (!isOpen || !(isParticularDirectCreate || editIsParticular) || publicRates) return;
         (async () => {
             try {
                 const res = await fetch("/api/public-rates");
@@ -207,7 +224,7 @@ export default function ReservationFormModal({
                 }
             } catch { /* informativo: si falla, el formulario sigue funcionando a mano */ }
         })();
-    }, [isOpen, isParticularDirectCreate, publicRates]);
+    }, [isOpen, isParticularDirectCreate, editIsParticular, publicRates]);
 
     // Tarifa por noche: visible apenas se elige la habitación, SIN esperar a que haya fechas.
     const selectedRoomRate = useMemo(() => {
@@ -723,6 +740,9 @@ export default function ReservationFormModal({
             // quien guarda es superadmin; de lo contrario se ignora por completo.
             ...(isParticularDirectCreate && priceDiffersFromPublicRate && priceOverrideReason.trim() && effectiveNightlyRate != null
                 ? { price_override_reason: priceOverrideReason.trim(), price_override_nightly_rate_clp: effectiveNightlyRate }
+                : {}),
+            ...(reservationToEdit && isSuperadmin && Number(formTotalPrice) !== storedTotal && priceOverrideReason.trim()
+                ? { price_override_reason: priceOverrideReason.trim() }
                 : {}),
             notes: notesToSend || null,
             companions_json: formCompanions.length > 0 ? formCompanions : null,
@@ -1828,9 +1848,25 @@ export default function ReservationFormModal({
                                                     required
                                                     value={formTotalPrice}
                                                     onChange={(e) => setFormTotalPrice(e.target.value)}
-                                                    className="w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800"
+                                                    readOnly={priceLocked}
+                                                    className={`w-full border-blue-200 ring-2 ring-blue-50 p-2.5 rounded-lg text-lg font-bold text-right text-blue-800 ${priceLocked ? "bg-slate-50 cursor-not-allowed" : ""}`}
                                                     placeholder="$ 0"
                                                 />
+                                                {priceLocked && <p className="mt-1 text-xs text-slate-500">Importe acordado: solo un superadministrador puede cambiarlo.</p>}
+                                                {totalOptions.length > 0 && (
+                                                    <div className="mt-2 flex flex-wrap gap-2">
+                                                        {totalOptions.map((o) => (
+                                                            <button key={o.label} type="button" onClick={() => setFormTotalPrice(String(o.value))}
+                                                                className={`px-2 py-1 border rounded text-xs ${Number(formTotalPrice) === o.value ? "border-blue-500 bg-blue-50" : "border-slate-300"}`}>
+                                                                {o.label}: ${o.value.toLocaleString("es-CL")}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                {reservationToEdit && isSuperadmin && Number(formTotalPrice) !== storedTotal && !totalOptions.some((o) => o.value === Number(formTotalPrice)) && (
+                                                    <input type="text" value={priceOverrideReason} onChange={(e) => setPriceOverrideReason(e.target.value)}
+                                                        className="mt-2 w-full border border-amber-300 p-2 rounded text-sm" placeholder="Motivo del cambio de precio (obligatorio)" />
+                                                )}
                                                 {isParticularDirectCreate && publicRates && formRoomId && nights > 0 && (
                                                     <p className="mt-1 text-xs text-amber-600">Sin tarifa pública configurada para este tipo de habitación: el total se deja a ingreso manual.</p>
                                                 )}

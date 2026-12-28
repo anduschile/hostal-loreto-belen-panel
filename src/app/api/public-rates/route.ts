@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 // GET: lectura de las tarifas públicas vigentes (y, si se pide, su historial de cambios).
 // Recepción también puede leerlas (las necesita para cargar reservas particulares), pero
-// solo superadmin puede escribirlas (ver PUT/DELETE).
+// escriben superadmin y supervisor (PUT); retirar una tarifa es solo de superadmin (DELETE).
 export async function GET(req: Request) {
     const auth = await requirePermission("publicrates:read");
     if ("response" in auth) return auth.response;
@@ -23,7 +23,8 @@ export async function GET(req: Request) {
     }
 }
 
-// PUT { room_type, rate_clp, reason? }: solo superadmin (publicrates:write).
+// PUT { room_type, rate_clp, expected_rate_clp, reason? }: publicrates:write. `expected_rate_clp` es la tarifa que la persona tenía a la vista
+// (null = sin tarifa): si ya cambió, 409 y no se escribe.
 export async function PUT(req: Request) {
     const auth = await requirePermission("publicrates:write");
     if ("response" in auth) return auth.response;
@@ -38,17 +39,24 @@ export async function PUT(req: Request) {
         if (!(rate > 0)) {
             return NextResponse.json({ ok: false, error: "tarifa_invalida" }, { status: 400 });
         }
+        const expected = body.expected_rate_clp === null ? null : Number(body.expected_rate_clp);
+        if (body.expected_rate_clp === undefined || (expected !== null && !Number.isInteger(expected))) {
+            return NextResponse.json({ ok: false, error: "Falta la tarifa vista: recargue la página.", code: "version_requerida" }, { status: 428 });
+        }
         const actor = await actorRef(auth.user);
-        const row = await setPublicRate(roomType as any, rate, actor, body.reason ?? null);
+        const row = await setPublicRate(roomType as any, rate, actor, body.reason ?? null, expected);
         return NextResponse.json({ ok: true, data: row });
     } catch (e: any) {
+        if (String(e?.message ?? "").includes("RATE_CHANGED")) {
+            return NextResponse.json({ ok: false, error: "Otra persona cambió esta tarifa. Recargue la página y revise el valor vigente.", code: "tarifa_cambiada" }, { status: 409 });
+        }
         return NextResponse.json({ ok: false, error: e.message }, { status: 400 });
     }
 }
 
 // DELETE ?room_type=...&reason=...: retira la tarifa (vuelve a "sin tarifa", nunca a 0).
 export async function DELETE(req: Request) {
-    const auth = await requirePermission("publicrates:write");
+    const auth = await requirePermission("publicrates:clear");
     if ("response" in auth) return auth.response;
 
     try {

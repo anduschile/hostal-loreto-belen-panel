@@ -110,6 +110,10 @@ async function load() {
     if (PUT) return;
     const href = (p: string) => new URL(`../src/${p}`, import.meta.url).href;
     mock.module(href("lib/auth/server.ts"), { namedExports: { requirePermission: async () => ({ user: { id: "u1", email: "ficticio@example.invalid" }, auth: { role: "recepcion" } }), requireUser: async () => ({ user: { id: "u1" } }) } });
+    mock.module(href("lib/reservations/priceState.ts"), { namedExports: {
+        fetchStoredPrice: async () => ({ total_price: 150000, nights: 3, company_id: null, company_name_snapshot: null, discount_type_snapshot: null, discount_value_snapshot: null, credit_days_snapshot: null }),
+        officialNightlyRate: async () => null, companySnapshots: async () => ({}), recordPriceException: async () => {},
+    } });
     mock.module(href("lib/data/payments.ts"), { namedExports: { upsertExternalReservationPayments: async () => {} } });
     mock.module(href("lib/docs/actor.ts"), { namedExports: { actorRef: async () => "Recepción [u1]" } });
     mock.module(href("lib/docs/checkoutGuard.ts"), { namedExports: { guardCheckout: async () => ({ verification: null }), guardCreateAsCheckedOut: () => ({}), recordHistoricalCreate: async () => null } });

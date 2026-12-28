@@ -7,9 +7,10 @@ type Props = {
     room: HostalRoom;
     onEdit: (room: HostalRoom) => void;
     onUpdateStatus: (id: number, status: string) => void;
+    canWrite: boolean;
 };
 
-export default function RoomCard({ room, onEdit, onUpdateStatus }: Props) {
+export default function RoomCard({ room, onEdit, onUpdateStatus, canWrite }: Props) {
     const [localStatus, setLocalStatus] = useState(room.status);
 
     const handleStatusChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -69,7 +70,7 @@ export default function RoomCard({ room, onEdit, onUpdateStatus }: Props) {
             )}
 
             {/* Acciones */}
-            <div className="flex justify-between pt-2 border-t">
+            <div className={canWrite ? "flex justify-between pt-2 border-t" : "hidden"}>
                 <button
                     onClick={() => onEdit(room)}
                     className="px-3 py-1 bg-blue-600 text-white rounded-md text-xs hover:bg-blue-700"

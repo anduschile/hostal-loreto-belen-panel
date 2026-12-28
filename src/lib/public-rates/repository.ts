@@ -52,12 +52,14 @@ export async function getPublicRate(roomType: string): Promise<number | null> {
 }
 
 /** Alta/edición: tarifa > 0 obligatoria. Deja registro en hostal_public_rates_history con `actor`. */
-export async function setPublicRate(roomType: PublicRoomType, rateClp: number, actor: string, reason?: string | null) {
-    const { data, error } = await createClient().rpc("hostal_admin_upsert_public_rate", {
+export async function setPublicRate(roomType: PublicRoomType, rateClp: number, actor: string, reason: string | null, expectedRateClp: number | null) {
+    // LB-COORD-32: solo escribe si la tarifa sigue siendo la que la persona vio (RATE_CHANGED en caso contrario).
+    const { data, error } = await createClient().rpc("hostal_admin_set_public_rate_checked", {
         p_room_type: roomType,
         p_rate_clp: Math.round(rateClp),
         p_actor: actor,
         p_reason: reason ?? null,
+        p_expected_rate_clp: expectedRateClp,
     });
     if (error) throw new Error(error.message);
     return data as PublicRateRow;

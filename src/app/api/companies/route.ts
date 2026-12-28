@@ -1,4 +1,5 @@
 import { requirePermission } from "@/lib/auth/server";
+import { can } from "@/lib/auth/permissions";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
@@ -34,6 +35,12 @@ export async function POST(req: Request) {
         // Basic validation
         if (!body.name || typeof body.name !== 'string' || !body.name.trim()) {
             return NextResponse.json({ error: "El nombre de la empresa es obligatorio." }, { status: 400 });
+        }
+
+        // LB-COORD-32: descuentos y crédito solo para quien puede gestionar convenios.
+        const asksTerms = (body.discount_type && body.discount_type !== "ninguno") || Number(body.discount_value) > 0 || Number(body.credit_days) > 0;
+        if (asksTerms && !can(auth.role, "companies:discounts")) {
+            return NextResponse.json({ error: "No tiene permiso para definir descuentos ni crédito de una empresa." }, { status: 403 });
         }
 
         // Sanitization and defaults
