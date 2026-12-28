@@ -170,7 +170,6 @@ try {
   same(json(`select ${whole}`), pre, 'migración idempotente y sin modificar ninguna reserva, evento ni calendario');
 
   // ── A. Reserva nueva de un canal ──
-  const ids = "(select coalesce(jsonb_agg(id),'[]') from hostal_reservations where source not like 'ical:%' and room_id=31)";
   for (const [cal, uid, from, to] of [[POLICY.calendarId, 'bk-new', 'booking', 'airbnb'], [AIRBNB, 'ab-new', 'airbnb', 'booking']]) {
     const feed = from === 'booking' ? booking(ev(uid, 60, 62)) : [ev(uid, 60, 62)];
     const counts = trial([], apply(cal, feed));

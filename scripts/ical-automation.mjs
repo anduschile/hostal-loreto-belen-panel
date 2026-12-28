@@ -12,9 +12,14 @@ export const POLICY = Object.freeze({
   invocationJob: 'ICAL_SYNC_H01', effectiveStep: 'ICAL_EFFECTIVE_H01_V1',
   dualEffectiveStep: 'ICAL_EFFECTIVE_H01_BOOKING_AIRBNB_V1', staleMs: 3_600_000,
   attemptStep: 'ICAL_PRODUCTION_ATTEMPT_H01_V1', noPostStep: 'ICAL_NO_POST_H01_V1',
+  // LB-COORD-28: salidas acreditadas sin cambios de ocupación. No son éxito, pero tampoco un incidente inmediato.
+  noWriteStep: 'ICAL_NO_WRITE_H01_V1', heldStep: 'ICAL_HELD_FEED_H01_V1', fetchErrorStep: 'ICAL_FETCH_ERROR_H01_V1',
+  reviewNewStep: 'ICAL_REVIEW_NEW_H01_V1', reviewPendingStep: 'ICAL_REVIEW_PENDING_H01_V1',
+  // Al 2.º feed vacío seguido se detiene: el 3.º haría que la base cancele (LB-35) y eso lo decide una persona.
+  maxHeld: 2, maxFetchErrors: 4, minIntervalMs: 720_000,
 });
 export class AutomationFault extends Error {
-  constructor(code) { super(code); this.code = code; }
+  constructor(code, evidence) { super(code); this.code = code; this.evidence = evidence; }
 }
 const fail = code => { throw new AutomationFault(code); };
 const integer = n => Number.isSafeInteger(n) && n >= 0;
@@ -111,7 +116,8 @@ async function previousInvocation(env, cfg, get, clock, current, observePending 
   const candidates = runs.filter(r => String(r.id) !== env.GITHUB_RUN_ID &&
     time(r.created_at) >= cfg.armed && r.head_sha === cfg.sha)
     .sort((a, b) => time(b.created_at) - time(a.created_at) || b.id - a.id);
-  let latest = null;
+  let latest = null, anchor = -Infinity;
+  const soft = [];
   for (const run of candidates) {
     if (!Number.isSafeInteger(run.id) || run.id <= 0 || run.head_branch !== POLICY.branch ||
         !['schedule', 'workflow_dispatch'].includes(run.event) ||
@@ -126,6 +132,8 @@ async function previousInvocation(env, cfg, get, clock, current, observePending 
       }
       continue;
     }
+    // Un éxito posterior ya comprobó, antes de su propio POST, todo lo que había terminado cuando se creó.
+    if (time(run.updated_at) < anchor) continue;
     const page = await get(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
     if (!Array.isArray(page.jobs) || !integer(page.total_count) || page.total_count > page.jobs.length) fail('incomplete-job-history');
     const jobs = page.jobs.filter(j => j.name === POLICY.invocationJob);
@@ -142,6 +150,11 @@ async function previousInvocation(env, cfg, get, clock, current, observePending 
     if (marked.length > 1) fail('contradictory-invocation-evidence');
     const effective = marked.length === 1, noPost = idle[0]?.conclusion === 'success';
     if (effective && noPost) fail('contradictory-invocation-evidence');
+    const [noWrite, held, fetchError] = [POLICY.noWriteStep, POLICY.heldStep, POLICY.fetchErrorStep].map(name => {
+      if (named(name).length > 1) fail('duplicate-invocation-evidence');
+      return named(name)[0]?.conclusion === 'success';
+    });
+    if ([effective, noPost, noWrite, held, fetchError].filter(Boolean).length > 1) fail('contradictory-invocation-evidence');
     if (job.conclusion === 'skipped') {
       if (steps.length) fail('contradictory-invocation-evidence');
       continue;
@@ -156,16 +169,25 @@ async function previousInvocation(env, cfg, get, clock, current, observePending 
       // A skipped executor or explicit no-POST marker is positive evidence of
       // no request. Missing steps/marker, even on green jobs, are ambiguous.
       if (attempts[0]?.conclusion === 'skipped' && !noPost) continue;
-      if (noPost && attempts[0]?.conclusion === 'success') continue;
+      if ((noPost || noWrite) && attempts[0]?.conclusion === 'success') continue;
+      if ((held || fetchError) && attempts[0]?.conclusion === 'failure') { soft.push({ held, at: time(run.created_at), runId: run.id }); continue; }
       return { incident: true, runId: run.id };
     }
     const completed = time(marked[0].completed_at);
     if (!Number.isFinite(completed) || completed < cfg.armed || completed < time(run.created_at) || completed > clock()) fail('invalid-effective-time');
     // Scan the entire epoch: a later/older completed incident must not be
     // hidden by an otherwise valid success (including out-of-order execution).
-    if (!latest || completed > latest.completed) latest = { incident: false, runId: run.id, completed };
+    const review = named(POLICY.reviewNewStep)[0]?.conclusion === 'success' ? 'new' :
+      named(POLICY.reviewPendingStep)[0]?.conclusion === 'success' ? 'pending' : '';
+    if (!latest || completed > latest.completed) latest = { incident: false, runId: run.id, completed, review };
+    anchor = Math.max(anchor, time(run.created_at));
   }
-  if (list.total_count > runs.length && !runs.some(r => time(r.created_at) < cfg.armed)) fail('history-window-exhausted');
+  // Ventana de 100 ejecuciones: basta un éxito dentro de ella, porque acredita por inducción lo anterior del mismo armado.
+  if (!latest && list.total_count > runs.length && !runs.some(r => time(r.created_at) < cfg.armed)) fail('history-window-exhausted');
+  const recent = soft.filter(s => s.at > anchor), heldRuns = recent.filter(s => s.held).length;
+  if (heldRuns >= (cfg.canary ? 1 : POLICY.maxHeld) || recent.length - heldRuns >= (cfg.canary ? 1 : POLICY.maxFetchErrors)) {
+    return { incident: true, runId: recent[0].runId };
+  }
   return latest;
 }
 function validateResult(result) {
@@ -174,22 +196,32 @@ function validateResult(result) {
   const counts = result.counts;
   if (!counts || COUNT_KEYS.some(key => !integer(counts[key])) || counts.held_empty_feed !== false) fail('invalid-sync-counts');
   if (counts.conflicts > 0) fail('conflicts-present');
-  if (counts.pending_review > 0) fail('review-pending');
+  // Con la migración INT-64E7 lo pendiente ya está protegido en todos los canales: avisa, no detiene. Detiene una noche
+  // vendida que nada cubre. Sin esa migración (contador ausente) se conserva la regla anterior: cualquier pendiente detiene.
+  if (counts.uncovered_nights === undefined) { if (counts.pending_review > 0) fail('review-pending'); }
+  else if (!integer(counts.uncovered_nights)) fail('invalid-sync-counts');
+  else if (counts.uncovered_nights > 0) fail('unprotected-nights');
   if (counts.skipped_manual > 0) fail('manual-skips');
   return counts;
 }
 const COUNT_KEYS = ['inserted', 'updated', 'cancelled', 'revived', 'unchanged', 'skipped_manual', 'skipped_past', 'conflicts', 'pending_review'];
 // Igualdad EXACTA de conjuntos: ni parciales, ni duplicados, ni ajenos. `scope` es el eco del servidor: prueba
 // que el deployment servido aplicó la barrera previa a la escritura (uno anterior no lo devuelve).
+// Resultados en que la base conservó TODA la ocupación: descarga/validación fallida o feed vacío retenido.
+const isFetchError = r => r?.status === 'error' && typeof r.error === 'string' && r.error !== '' && r.counts === undefined;
+const isHeld = r => r?.status === 'held' && r.error === undefined && r.counts?.held_empty_feed === true;
 export function validateSyncResponse(httpStatus, body, scope = authorizedScope({})) {
   if (httpStatus !== 200) fail('production-http-error');
-  if (!body || body.ok !== true || !Array.isArray(body.results)) fail('invalid-sync-result');
+  if (!body || !Array.isArray(body.results) || body.ok !== !body.results.some(isFetchError)) fail('invalid-sync-result');
   if (body.scope?.room_id !== POLICY.roomId || body.scope?.channels !== scope.key) fail('server-scope-not-enforced');
   const expected = scope.calendars.map(c => c.id), received = body.results.map(r => r?.calendar_id);
   if (received.some(id => !expected.includes(id))) fail('unexpected-calendar');
   if (new Set(received).size !== received.length) fail('duplicate-calendar-result');
   if (received.length !== expected.length || body.synced !== expected.length) fail('partial-sync-result');
-  const all = body.results.map(validateResult);
+  // Los demás calendarios se validan igual de estrictos: un conflicto nunca queda oculto tras un fallo de red ajeno.
+  const all = body.results.filter(r => !isFetchError(r) && !isHeld(r)).map(validateResult);
+  if (body.results.some(isHeld)) throw new AutomationFault('held-feed', 'held');
+  if (body.results.some(isFetchError)) throw new AutomationFault('calendar-fetch-error', 'fetch-error');
   return Object.fromEntries(COUNT_KEYS.map(key => [key, all.reduce((sum, counts) => sum + counts[key], 0)]));
 }
 export async function evaluate({ kind, env, githubFetch, productionFetch, now }) {
@@ -204,6 +236,18 @@ export async function evaluate({ kind, env, githubFetch, productionFetch, now })
   const cfg = configuration(env, clock());
   if (cfg.state) return cfg;
   const get = githubClient(env, githubFetch);
+  let ready;
+  try { ready = await preflight({ kind, env, cfg, get, clock }); } catch (error) {
+    // GitHub no respondió ANTES del POST: el ejecutor sale sin invocar y acreditado. El watchdog sí lo informa.
+    if (kind === 'sync' && ['github-unavailable', 'github-http-error'].includes(error?.code)) return outcome('blocked', error.code);
+    throw error;
+  }
+  if (ready) return ready;
+  if (typeof productionFetch !== 'function') fail('missing-production-transport');
+  return invoke({ env, cfg, clock, productionFetch });
+}
+// Devuelve una salida sin POST, o null si corresponde invocar.
+async function preflight({ kind, env, cfg, get, clock }) {
   const control = await liveControl(env, cfg, get, kind);
   if (control.state) {
     if (kind === 'watchdog' && control.reason === 'workflow-disabled') fail('enabled-workflow-disabled');
@@ -218,14 +262,17 @@ export async function evaluate({ kind, env, githubFetch, productionFetch, now })
       return outcome('awaiting-first-success', 'arming-grace-not-health');
     }
     if (clock() - previous.completed > POLICY.staleMs) fail('effective-success-stale');
-    return outcome('healthy', 'effective-success-observed', { scope: cfg.scope.key, successRun: previous.runId, lastEffectiveAt: new Date(previous.completed).toISOString() });
+    return outcome('healthy', 'effective-success-observed', { scope: cfg.scope.key, review: previous.review, successRun: previous.runId, lastEffectiveAt: new Date(previous.completed).toISOString() });
   }
+  // El cron propio de GitHub puede coincidir con el disparador puntual: no se repite antes del mínimo del servidor.
+  if (previous && clock() - previous.completed < POLICY.minIntervalMs) return outcome('recent', 'recent-effective-success');
   if (kind === 'guard') return outcome('ready', 'armed-and-reviewed');
   if (env.ICAL_CRON_URL !== POLICY.endpoint || !/^[a-f0-9]{64}$/.test(env.ICAL_CRON_TOKEN || '')) fail('invalid-production-configuration');
   // Live pause recheck for old queued contexts. An in-flight HTTP request cannot be undone.
   const finalControl = await get(`/actions/workflows/${POLICY.syncWorkflow}`);
-  if (finalControl.state !== 'active') return outcome('paused', 'workflow-disabled-before-post');
-  if (typeof productionFetch !== 'function') fail('missing-production-transport');
+  return finalControl.state === 'active' ? null : outcome('paused', 'workflow-disabled-before-post');
+}
+async function invoke({ env, cfg, clock, productionFetch }) {
   const attemptStartedAt = new Date(clock()).toISOString();
   let response;
   try {
@@ -233,21 +280,28 @@ export async function evaluate({ kind, env, githubFetch, productionFetch, now })
       headers: { Authorization: `Bearer ${env.ICAL_CRON_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ room_id: POLICY.roomId, calendars: cfg.scope.calendars }) });
   } catch { fail('production-result-ambiguous'); }
-  // 409: el servidor detectó un conjunto distinto o aún no vencido y no escribió nada. El circuito se abre igual.
-  if (response?.status === 409) fail('server-rejected-scope-before-write');
+  // 409: el servidor no escribió nada. `not_due` (alguien sincronizó a mano hace poco) es normal; otro conjunto abre el circuito.
+  if (response?.status === 409) {
+    let refusal = null;
+    try { refusal = await boundedJson({ status: 200, body: response.body }, 4096, 'invalid-json-response'); } catch { /* se trata como rechazo */ }
+    if (refusal?.ok === false && refusal.reason === 'not_due') return outcome('not-due', 'recently-synced-by-panel', { noPost: false, noWrite: true });
+    fail('server-rejected-scope-before-write');
+  }
   if (!response || response.status !== 200) fail('production-http-error');
   if (!(response.headers.get('content-type') || '').includes('application/json')) fail('production-not-json');
   const body = await boundedJson(response, 64 * 1024, 'production-http-error');
   const counts = validateSyncResponse(response.status, body, cfg.scope);
-  return { state: 'effective', reason: 'validated-h01-sync', effective: true, noPost: false, scope: cfg.scope.key, attemptStartedAt, counts };
+  const changed = counts.inserted + counts.updated + counts.cancelled + counts.revived > 0;
+  const review = counts.pending_review === 0 ? '' : changed ? 'new' : 'pending';
+  return { state: 'effective', reason: 'validated-h01-sync', effective: true, noPost: false, scope: cfg.scope.key, review, attemptStartedAt, counts };
 }
 export function safeFailure(error) {
-  return outcome('rejected', error instanceof AutomationFault ? error.code : 'internal-error', { noPost: false });
+  return outcome('rejected', error instanceof AutomationFault ? error.code : 'internal-error', { noPost: false, ...(error?.evidence && { evidence: error.evidence }) });
 }
 export function exitCode(result) { return ['rejected', 'alert-test'].includes(result.state) ? 1 : 0; }
 export function emit(result, env, write = appendFileSync, log = console.log) {
   log(JSON.stringify(result));
-  if (env.GITHUB_OUTPUT) write(env.GITHUB_OUTPUT, `state=${result.state}\neffective=${result.effective}\nno_post=${result.noPost === true}\nscope=${result.scope ?? ''}\n`);
+  if (env.GITHUB_OUTPUT) write(env.GITHUB_OUTPUT, `state=${result.state}\neffective=${result.effective}\nno_post=${result.noPost === true}\nscope=${result.scope ?? ''}\nno_write=${result.noWrite === true}\nevidence=${result.evidence ?? ''}\nreview=${result.review ?? ''}\n`);
   if (env.GITHUB_STEP_SUMMARY) write(env.GITHUB_STEP_SUMMARY,
     `### iCal H01\n\nEstado: **${result.state}**. Motivo: ${result.reason}.\n\nSincronización efectiva en este paso: **${result.effective}**.\n`);
 }

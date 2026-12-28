@@ -79,3 +79,18 @@ jobs:
       - name: ICAL_NO_POST_H01_V1
         if: steps.execute.outputs.no_post == 'true' && steps.execute.outputs.effective == 'false'
         run: echo 'Salida inerte acreditada; no se envió POST.'
+      - name: ICAL_NO_WRITE_H01_V1
+        if: steps.execute.outputs.no_write == 'true' && steps.execute.outputs.effective == 'false'
+        run: echo 'El PANEL acreditó que no escribió nada porque hubo una sincronización reciente.'
+      - name: ICAL_REVIEW_NEW_H01_V1
+        if: steps.execute.outputs.effective == 'true' && steps.execute.outputs.review == 'new'
+        run: echo 'Fechas protegidas; hay una novedad de canal por clasificar.'
+      - name: ICAL_REVIEW_PENDING_H01_V1
+        if: steps.execute.outputs.effective == 'true' && steps.execute.outputs.review == 'pending'
+        run: echo 'Fechas protegidas; siguen clasificaciones pendientes.'
+      - name: ICAL_HELD_FEED_H01_V1
+        if: failure() && steps.execute.outputs.evidence == 'held'
+        run: echo 'Calendario vacío retenido; la ocupación se conservó.'
+      - name: ICAL_FETCH_ERROR_H01_V1
+        if: failure() && steps.execute.outputs.evidence == 'fetch-error'
+        run: echo 'Un calendario no se pudo leer; la ocupación se conservó.'
