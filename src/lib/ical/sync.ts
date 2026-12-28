@@ -58,6 +58,8 @@ export async function syncCalendar(db: Db, calendarId: string, opts: SyncOptions
     try {
         const text = await (opts.fetchText ?? ((u, c) => fetchIcs(u, c, opts.fetchDeps)))(target.import_url, target.channel);
         const parsed = parseIcs(text, { channel: target.channel });
+        // Un evento ilegible se omitiría y la base lo tomaría por cancelado: feed incompleto, no se aplica nada.
+        if (parsed.stats.invalid > 0) throw new IcalParseError("El calendario contiene eventos ilegibles: no se aplicó y la ocupación se conservó");
         events = parsed.events;
         warnings = parsed.warnings;
     } catch (e) {
