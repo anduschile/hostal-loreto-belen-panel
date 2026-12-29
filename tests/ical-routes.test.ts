@@ -76,7 +76,7 @@ test("bandera apagada (por omisión): toda ruta iCal responde sin tocar la base 
     assert.equal(calls.filter((c) => c.name.startsWith("hostal_ical_")).length, 0, "ni RPC ni consultas iCal con la función apagada");
 });
 
-test("roles: sin sesión 401; housekeeping 403 en todo; recepción lee y sincroniza, no administra", async () => {
+test("roles: sin sesión 401; housekeeping 403 en todo; recepción lee, no sincroniza ni administra", async () => {
     ON();
     const list = await load("ical/calendars/route.ts");
     const one = await load("ical/calendars/[id]/route.ts");
@@ -102,7 +102,7 @@ test("roles: sin sesión 401; housekeeping 403 en todo; recepción lee y sincron
     const a = await attempt();
     assert.equal(a.list, 200);
     assert.equal(a.conflicts, 200);
-    assert.ok(![401, 403].includes(a.sync), "recepción puede sincronizar a mano");
+    assert.ok([401, 403].includes(a.sync), "LB-COORD-36: recepción NO sincroniza a mano (solo superadmin)");
     assert.equal(a.create, 403);
     assert.equal(a.patch, 403);
 });
@@ -198,7 +198,7 @@ test("PATCH: uuid válido, cuerpo estricto, solo campos permitidos; desactivar n
 });
 
 test("sincronización manual: identificador validado; calendario sin URL → omitido (sin red)", async () => {
-    ON(); as("recepcion");
+    ON(); as("superadmin");
     const syncOne = await load("ical/calendars/[id]/sync/route.ts");
     assert.equal((await syncOne.POST(req("POST"), ctx({ id: "x" }))).status, 400);
     rpcData.hostal_ical_get_sync_target = [{ id: CAL, channel: "booking", import_url: null, is_active: true, last_sync_at: null }];
@@ -452,7 +452,7 @@ test("INT64C: revisión apagada o migración ausente falla cerrado; error CAS si
 });
 
 test("INT64C: importación suspendida antes de descargar si falta la migración de revisión", async () => {
-    ON(); as("recepcion");
+    ON(); as("superadmin");
     rpcData.hostal_ical_review_ready = { data: null, error: { message: "missing" } };
     const route = await load("ical/calendars/[id]/sync/route.ts");
     const response = await route.POST(req("POST"), ctx({ id: CAL }));
