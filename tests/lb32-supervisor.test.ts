@@ -8,14 +8,14 @@ import { changesCommercialTerms } from "../src/lib/companies/commercialTerms";
 import { validateNewPassword } from "../src/lib/users/password";
 
 // ───────── Matriz ─────────
-const DENIED = ["users:admin", "audit:read", "quotes:settings", "companies:terms", "companies:discounts", "ical:admin", "publicrates:clear", "rooms:write"];
+const DENIED = ["users:admin", "audit:read", "quotes:settings", "companies:terms", "companies:discounts", "ical:admin", "publicrates:clear", "rooms:write", "ical:sync"];
 
 test("matriz: el supervisor tiene exactamente todo menos lo vedado", () => {
     for (const p of Object.keys(PERMISSIONS)) assert.equal(can("supervisor", p), !DENIED.includes(p), p);
 });
 test("matriz: recepción no gana tarifas ni ajustes documentales y conserva convenios y habitaciones", () => {
     for (const p of ["publicrates:write", "quotes:rates", "docs:adjust"]) assert.equal(can("recepcion", p), false, p);
-    for (const p of ["companies:discounts", "rooms:write"]) assert.equal(can("recepcion", p), true, p);
+    for (const p of ["companies:discounts", "rooms:write", "ical:sync"]) assert.equal(can("recepcion", p), true, p);
 });
 
 // ───────── Regla de precio (pura) ─────────
@@ -211,4 +211,25 @@ test("API usuarios y habitaciones: el supervisor no escala ni archiva; sí cambi
     assert.equal((await rooms.PATCH(json("PATCH", { id: 1, status: "archivada" }))).status, 403);
     assert.equal((await status.POST(json("POST", { id: 1, status: "Archivada" }))).status, 403);
     assert.equal(state.ops.length, 0);
+});
+
+// LB-COORD-36: el Supervisor no lanza sincronizaciones OTA manuales; la barrera es del servidor, no solo de la interfaz.
+test("API sincronización OTA manual: el supervisor recibe 403 sin tocar nada; recepción y superadmin pasan la guarda", async () => {
+    const all = await route<any>("ical/sync"), one = await route<any>("ical/calendars/[id]/sync");
+    reset("supervisor");
+    assert.equal((await all.POST()).status, 403);
+    assert.equal((await one.POST(json("POST"), { params: Promise.resolve({ id: "1" }) })).status, 403);
+    assert.equal(state.ops.length, 0, "ni una lectura ni escritura");
+    for (const role of ["recepcion", "superadmin"]) {
+        reset(role);
+        const r = await all.POST();
+        assert.notEqual(r.status, 403, `${role} no debe ser rechazado por permiso`);
+        assert.equal((await one.POST(json("POST"), { params: Promise.resolve({ id: "1" }) })).status === 403, false);
+    }
+});
+test("interfaz de calendarios: los botones de sincronizar dependen del permiso ical:sync", async () => {
+    const { readFileSync } = await import("node:fs");
+    const ui = readFileSync(new URL("../src/app/panel/calendarios-externos/IcalClient.tsx", import.meta.url), "utf8");
+    assert.match(ui, /const canSync = can\(role, "ical:sync"\)/);
+    assert.equal((ui.match(/\{canSync && /g) ?? []).length, 2, "«Sincronizar todo» y el botón por calendario");
 });

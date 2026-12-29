@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, CheckCircle2, Clock, Copy, RefreshCw, XCircle, PauseCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { can } from "@/lib/auth/permissions";
 
 type Room = { id: number; code: string; name: string; room_type: string };
 type Counts = { inserted: number; updated: number; unchanged: number; cancelled: number; revived: number; conflicts: number; held_empty_feed?: boolean } | null;
@@ -44,6 +45,7 @@ function StatusChip({ c }: { c: Cal }) {
 export default function IcalClient() {
     const { role } = useAuth();
     const isAdmin = role === "superadmin";
+    const canSync = can(role, "ical:sync"); // LB-COORD-36: la interfaz refleja el permiso; la barrera real está en el servidor
     const [rooms, setRooms] = useState<Room[]>([]);
     const [cals, setCals] = useState<Cal[]>([]);
     const [conflicts, setConflicts] = useState<Conflict[]>([]);
@@ -131,9 +133,9 @@ export default function IcalClient() {
                 </div>
                 <div className="flex gap-2">
                     <button onClick={() => void load()} className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50"><RefreshCw size={14} />Actualizar</button>
-                    <button disabled={!reviewAvailable || busy !== null || cals.filter((c) => c.is_active && c.has_import_url).length === 0}
+                    {canSync && <button disabled={!reviewAvailable || busy !== null || cals.filter((c) => c.is_active && c.has_import_url).length === 0}
                         onClick={async () => { const j = await call("all", "/api/ical/sync", "POST"); if (j) toast.success("Sincronización completa terminada"); }}
-                        className="inline-flex items-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-40"><RefreshCw size={14} className={busy === "all" ? "animate-spin" : ""} />Sincronizar todo</button>
+                        className="inline-flex items-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-40"><RefreshCw size={14} className={busy === "all" ? "animate-spin" : ""} />Sincronizar todo</button>}
                 </div>
             </div>
 
@@ -210,7 +212,7 @@ export default function IcalClient() {
                                             <span className="text-xs text-slate-500">Última sincronización: {fmt(c.last_sync_at)}{c.last_success_at && c.last_status === "error" ? ` · último éxito ${fmt(c.last_success_at)}` : ""}</span>
                                             <span className="text-xs text-slate-500">· {c.active_blocks} ocupación(es) importada(s) vigente(s)</span>
                                             <div className="ml-auto flex gap-2">
-                                                <button disabled={!reviewAvailable || busy !== null || !c.is_active || !c.has_import_url} onClick={() => void sync(c)} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40"><RefreshCw size={12} className={busy === `sync-${c.id}` ? "animate-spin" : ""} />Sincronizar</button>
+                                                {canSync && <button disabled={!reviewAvailable || busy !== null || !c.is_active || !c.has_import_url} onClick={() => void sync(c)} className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40"><RefreshCw size={12} className={busy === `sync-${c.id}` ? "animate-spin" : ""} />Sincronizar</button>}
                                                 {isAdmin && <button disabled={busy !== null} onClick={() => toggle(c)} className={`rounded px-2 py-1 text-xs ${c.is_active ? "border border-slate-300 hover:bg-slate-50" : "bg-emerald-600 text-white hover:bg-emerald-700"}`}>{c.is_active ? "Desactivar" : "Activar"}</button>}
                                             </div>
                                         </div>
