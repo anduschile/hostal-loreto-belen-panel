@@ -36,7 +36,8 @@ console.log("— navegación y páginas —");
 for (const [role, path, expectOk] of [["recepcion", "/panel/cotizaciones/tarifas", false], ["recepcion", "/panel/cotizaciones/tarifas-publicas", false], ["recepcion", "/panel/usuarios", false], ["recepcion", "/panel/mi-cuenta", true],
     ["supervisor", "/panel/cotizaciones/tarifas", true], ["supervisor", "/panel/cotizaciones/tarifas-publicas", true], ["supervisor", "/panel/usuarios", false], ["supervisor", "/panel/auditoria", false], ["supervisor", "/panel/mi-cuenta", true],
     ["superadmin", "/panel/usuarios", true], ["superadmin", "/panel/cotizaciones/tarifas", true], ["superadmin", "/panel/mi-cuenta", true]]) {
-    const r = await who[role]("GET", path); check(expectOk ? r.status === 200 : denied(r) || r.status === 404, `${role} ${expectOk ? "accede a" : "NO accede a"} ${path} (HTTP ${r.status})`);
+    const r = await who[role]("GET", path); const body = r.status === 200 ? await r.text() : ""; const redirected = denied(r) || /NEXT_REDIRECT;[a-z]+;\/(panel|login)/.test(body); /* Next transmite el redirect() de servidor dentro de un 200 */
+    check(expectOk ? r.status === 200 && !redirected : redirected || r.status === 404, `${role} ${expectOk ? "accede a" : "NO accede a"} ${path} (HTTP ${r.status}${redirected ? ", redirigido" : ""})`);
 }
 
 console.log("— usuarios y credenciales (servidor) —");
@@ -47,12 +48,12 @@ for (const role of ["recepcion", "supervisor"]) {
 check((await who.superadmin("GET", "/api/users")).status === 200, "superadmin: GET /api/users permitido");
 
 console.log("— OTA: configuración y sincronización manual (servidor) —");
-for (const role of ["supervisor"]) {
+for (const role of ["supervisor", "recepcion"]) {
     check(denied(await who[role]("POST", "/api/ical/sync")), `${role}: sincronización manual total rechazada`);
     check(denied(await who[role]("POST", "/api/ical/calendars/1/sync")), `${role}: sincronización manual de un calendario rechazada`);
 }
 for (const role of ["supervisor", "recepcion"]) check(denied(await who[role]("POST", "/api/ical/calendars", { room_id: 1, channel: "booking" })), `${role}: configuración de calendarios (ical:admin) rechazada`);
-for (const role of ["recepcion", "superadmin"]) { const r = await who[role]("POST", "/api/ical/sync"); check(r.status !== 403 && r.status !== 401, `${role}: pasa la guarda de permisos (HTTP ${r.status}; en el Preview la sincronización está apagada)`); }
+for (const role of ["superadmin"]) { const r = await who[role]("POST", "/api/ical/sync"); check(r.status !== 403 && r.status !== 401, `${role}: pasa la guarda de permisos (HTTP ${r.status}; en el Preview la sincronización está apagada)`); }
 
 console.log("— tarifas del cotizador: acceso, versión concurrente e historial —");
 check(denied(await who.recepcion("GET", "/api/quote-rates")), "recepción: tarifas del cotizador rechazadas");

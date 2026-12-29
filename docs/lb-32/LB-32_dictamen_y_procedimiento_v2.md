@@ -48,3 +48,6 @@ Precondiciones (todas): autorización expresa de José, respaldo acreditado, ref
 ## 7. Mensaje de aviso a recepción (texto sugerido)
 > Asunto: Cambio en el panel: precios de reservas
 > Hola equipo: el [fecha] a las [hora] se actualiza el panel. Lo que cambia para recepción: **el precio de una reserva ya guardada no se puede cambiar desde el formulario.** Si necesitan una excepción, la autoriza un superadministrador con un motivo, y queda registrada. Si cambian las noches de una reserva particular, el panel les ofrece solo dos opciones: mantener la tarifa acordada o aplicar la tarifa oficial vigente. Lo demás sigue igual. Además hay una nueva opción «Cambiar mi contraseña» (menú inferior izquierdo). Si algo no les deja guardar, avisen a José o a Velko con una captura de pantalla.
+
+## Addendum 2026-12-29 (LB-COORD-36, ronda 2) — matriz de sincronización OTA manual
+Decisión de José: **solo Superadministrador** lanza sincronizaciones OTA manuales (`ical:sync` = superadmin). Recepción y Supervisor quedan sin autorización inicial, en servidor (403 sin tocar datos) y en interfaz (los botones no se muestran). **Cambio visible para recepción respecto de producción actual** (en master `ical:sync` es FRONT): avisar antes de publicar. Hoy las OTA están apagadas, por lo que el efecto operativo es nulo.

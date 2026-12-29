@@ -15,7 +15,9 @@ test("matriz: el supervisor tiene exactamente todo menos lo vedado", () => {
 });
 test("matriz: recepción no gana tarifas ni ajustes documentales y conserva convenios y habitaciones", () => {
     for (const p of ["publicrates:write", "quotes:rates", "docs:adjust"]) assert.equal(can("recepcion", p), false, p);
-    for (const p of ["companies:discounts", "rooms:write", "ical:sync"]) assert.equal(can("recepcion", p), true, p);
+    for (const p of ["companies:discounts", "rooms:write"]) assert.equal(can("recepcion", p), true, p);
+    assert.equal(can("recepcion", "ical:sync"), false, "ical:sync: solo superadmin (LB-COORD-36)");
+    assert.equal(can("superadmin", "ical:sync"), true);
 });
 
 // ───────── Regla de precio (pura) ─────────
@@ -214,13 +216,15 @@ test("API usuarios y habitaciones: el supervisor no escala ni archiva; sí cambi
 });
 
 // LB-COORD-36: el Supervisor no lanza sincronizaciones OTA manuales; la barrera es del servidor, no solo de la interfaz.
-test("API sincronización OTA manual: el supervisor recibe 403 sin tocar nada; recepción y superadmin pasan la guarda", async () => {
+test("API sincronización OTA manual: supervisor y recepción reciben 403 sin tocar nada; solo superadmin pasa la guarda", async () => {
     const all = await route<any>("ical/sync"), one = await route<any>("ical/calendars/[id]/sync");
-    reset("supervisor");
-    assert.equal((await all.POST()).status, 403);
-    assert.equal((await one.POST(json("POST"), { params: Promise.resolve({ id: "1" }) })).status, 403);
-    assert.equal(state.ops.length, 0, "ni una lectura ni escritura");
-    for (const role of ["recepcion", "superadmin"]) {
+    for (const denied of ["supervisor", "recepcion"]) {
+        reset(denied);
+        assert.equal((await all.POST()).status, 403, denied);
+        assert.equal((await one.POST(json("POST"), { params: Promise.resolve({ id: "1" }) })).status, 403, denied);
+        assert.equal(state.ops.length, 0, `${denied}: ni una lectura ni escritura`);
+    }
+    for (const role of ["superadmin"]) {
         reset(role);
         const r = await all.POST();
         assert.notEqual(r.status, 403, `${role} no debe ser rechazado por permiso`);

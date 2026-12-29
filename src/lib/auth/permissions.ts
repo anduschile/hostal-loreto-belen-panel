@@ -57,7 +57,7 @@ export const PERMISSIONS = {
     "rooms:status": FRONT, // estado de la habitación (disponible/ocupada/mantenimiento/fuera de servicio) = disponibilidad comercial
     "rooms:write": DESK, // alta/edición completa (código, capacidad, tarifa referencial)
     "companies:discounts": DESK, // LB-COORD-32: descuentos, convenios, crédito y baja de empresas
-    "ical:sync": DESK, // LB-35: lanzar una sincronización manual. LB-COORD-36: el Supervisor NO la tiene (decisión de José); recepción y superadmin sí
+    "ical:sync": ADMIN, // LB-35: lanzar una sincronización manual. LB-COORD-36: solo superadmin (decisión de José: ni Recepción ni Supervisor la tienen inicialmente; antes era FRONT)
     "housekeeping:write": FLOOR,
     // Eliminación
     "reservations:delete": FRONT,

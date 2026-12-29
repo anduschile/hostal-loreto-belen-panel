@@ -313,7 +313,7 @@ test("housekeeping: SOLO /api/housekeeping (GET y POST); todo lo demás es 403",
 });
 
 test("recepción conserva todo lo operativo; solo pierde lo administrativo que ya tenía vedado", async () => {
-    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin", "publicrates:write", "publicrates:clear", "quotes:rates", "companies:discounts"]); // companies:discounts se evalúa aparte; las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera; publicrates:write es NUEVA (LB-TAR-01)
+    const admin = new Set(["users:admin", "quotes:settings", "audit:read", "companies:terms", "docs:adjust", "ical:admin", "publicrates:write", "publicrates:clear", "quotes:rates", "companies:discounts", "ical:sync"]); // ical:sync: LB-COORD-36, decisión de José (única pérdida de Recepción respecto de master); companies:discounts se evalúa aparte; las tres últimas son NUEVAS (LB-EMP, LB-35): recepción no pierde nada que ya tuviera; publicrates:write es NUEVA (LB-TAR-01)
     for (const [key, perm] of Object.entries(EXPECT)) {
         const { can } = await import("../src/lib/auth/permissions");
         assert.equal(can("recepcion", perm), perm === "companies:discounts" || !admin.has(perm), key);
