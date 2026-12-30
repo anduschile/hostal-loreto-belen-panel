@@ -432,7 +432,7 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
             </div>
 
             {/* Kanban Columns */}
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-4 lg:gap-6 items-start">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,21rem),1fr))] gap-4 lg:gap-6 items-start">
 
                 {/* LLEGAN */}
                 <div className="space-y-3">

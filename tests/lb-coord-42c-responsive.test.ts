@@ -23,7 +23,7 @@ test("nombres de titulares y listas no se truncan", () => {
 });
 
 test("rejilla por ancho minimo de tarjeta, sin forzar dos columnas", () => {
-    assert.match(daybook, /grid-cols-\[repeat\(auto-fill,minmax\(min\(100%,22rem\),1fr\)\)\]/);
+    assert.match(daybook, /grid-cols-\[repeat\(auto-fill,minmax\(min\(100%,21rem\),1fr\)\)\]/);
     assert.doesNotMatch(daybook, /md:grid-cols-2 xl:grid-cols-3/);
 });
 
