@@ -62,3 +62,43 @@ export function columnTotals(list: PassengerInput[]): ColumnTotals {
 }
 
 export type DocState = "pendiente" | "revision" | "sin_pendientes";
+
+// ---------------------------------------------------------------------------------------------
+// LB-COORD-42A: clasificación operativa del día (una sola fuente para tarjetas, contadores y pruebas).
+// ---------------------------------------------------------------------------------------------
+export type DayEntry = PassengerInput & { id: number; status: string; check_in: string; check_out: string; guest_id?: number | null };
+
+const DONE = new Set(["checked_out", "salida"]);          // «salida» = equivalente heredado de checked_out
+const OPEN = new Set(["pending", "confirmed"]);
+
+export type DayClassification<T extends DayEntry> = {
+    arrivalsPending: T[];    // check_in = día y aún sin check-in (pending|confirmed)
+    arrivalsDone: T[];       // check_in = día y ya ingresó (checked_in, o ya salió el mismo día)
+    departuresPending: T[];  // check_out = día y aún sin check-out (checked_in; confirmed = nunca ingresó, conserva el botón existente)
+    departuresDone: T[];     // check_out = día y check-out realizado
+    staying: T[];            // check-in efectivo y alojamiento vigente: checked_in, no externa, entrada <= día < salida
+    unique: T[];             // unión SIN repetir reservas: base de los totales generales
+};
+
+export function classifyDay<T extends DayEntry>(entries: T[], date: string): DayClassification<T> {
+    const d = (v: string) => String(v).slice(0, 10);
+    const live = entries.filter((r) => r.status !== "cancelled" && r.status !== "rechazada"); // defensa: la consulta ya las excluye
+    const isArrivalDay = (r: T) => d(r.check_in) === date;
+    const isDepartureDay = (r: T) => d(r.check_out) === date;
+    const arrivalsPending = live.filter((r) => isArrivalDay(r) && OPEN.has(r.status));
+    const arrivalsDone = live.filter((r) => isArrivalDay(r) && (r.status === "checked_in" || DONE.has(r.status)) && d(r.check_out) >= date);
+    const departuresPending = live.filter((r) => isDepartureDay(r) && (r.status === "checked_in" || (r.status === "confirmed" && d(r.check_in) < date)));
+    const departuresDone = live.filter((r) => isDepartureDay(r) && DONE.has(r.status));
+    // Las derivaciones (EXTERNAL) no se alojan en el hostal: nunca son «hospedados».
+    const staying = live.filter((r) => r.status === "checked_in" && r.fulfillment_type !== "EXTERNAL" && d(r.check_in) <= date && d(r.check_out) > date);
+    const seen = new Map<number, T>();
+    for (const r of [...arrivalsPending, ...arrivalsDone, ...staying, ...departuresPending, ...departuresDone]) seen.set(r.id, r);
+    return { arrivalsPending, arrivalsDone, departuresPending, departuresDone, staying, unique: [...seen.values()] };
+}
+
+/** Titulares (guest_id) que salen y llegan el mismo día en reservas distintas: posible cambio de habitación partido en dos reservas. Solo informativo. */
+export function sameDayHolderOverlap<T extends DayEntry>(c: DayClassification<T>): number[] {
+    const out = new Set(c.departuresPending.concat(c.departuresDone).map((r) => r.guest_id).filter((g): g is number => g != null));
+    const inn = c.arrivalsPending.concat(c.arrivalsDone).map((r) => r.guest_id).filter((g): g is number => g != null);
+    return [...new Set(inn.filter((g) => out.has(g)))];
+}

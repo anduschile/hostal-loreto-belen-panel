@@ -9,7 +9,7 @@ import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import CheckoutDocDialog, { parseDocPending, type CheckoutDocInfo } from "@/components/docs/CheckoutDocDialog";
 import { formatCurrencyCLP } from "@/lib/formatters";
-import { passengerBreakdown, discrepancyMessage, columnTotals, type DocState } from "@/lib/reservations/daybookPassengers";
+import { passengerBreakdown, discrepancyMessage, columnTotals, classifyDay, sameDayHolderOverlap, type DocState } from "@/lib/reservations/daybookPassengers";
 import { Users, AlertTriangle, Moon, BedDouble, Clock, LogIn, LogOut, Coffee, FileText, CheckSquare, Pencil, Save, X, ExternalLink, CheckCircle } from "lucide-react";
 
 type Props = {
@@ -143,25 +143,15 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
     };
 
 
-    // --- CLASIFICACIÓN ---
-    const arrivals = entries.filter(r =>
-        r.check_in === date &&
-        (r.status === "pending" || r.status === "confirmed")
-    );
-
-    const departures = entries.filter(r =>
-        r.check_out === date &&
-        (r.status === "checked_in" || r.status === "confirmed")
-    );
-
-    const staying = entries.filter(r => {
-        return (r.status === "checked_in" || r.status === "confirmed") && r.check_out > date;
-        // Note: For External, 'confirmed' is the active state usually.
-    });
-
-    // Llegadas del día incluidas las que ya hicieron check-in (el contador «Llegan» solo muestra las pendientes de ingreso).
-    const arrivedToday = entries.filter(r => r.check_in === date && ["pending", "confirmed", "checked_in"].includes(r.status));
-    const tArr = columnTotals(arrivals), tDep = columnTotals(departures), tStay = columnTotals(staying), tDay = columnTotals(arrivedToday);
+    // --- CLASIFICACIÓN (LB-COORD-42A) ---
+    const cls = classifyDay(entries, date);
+    const arrivals = cls.arrivalsPending, departures = cls.departuresPending, staying = cls.staying;
+    const tArr = columnTotals(arrivals), tDep = columnTotals(departures), tStay = columnTotals(staying);
+    const tArrDone = columnTotals(cls.arrivalsDone), tDepDone = columnTotals(cls.departuresDone);
+    // Acumulado de llegadas del día (pendientes + ya ingresadas) y total general sin repetir reservas.
+    const tArrAll = columnTotals([...cls.arrivalsPending, ...cls.arrivalsDone]);
+    const tUnique = columnTotals(cls.unique);
+    const overlapHolders = sameDayHolderOverlap(cls);
 
     const Totals = ({ t, id }: { t: ReturnType<typeof columnTotals>; id: string }) => (
         <p data-testid={id} className="text-xs text-gray-600 px-2 flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -431,6 +421,16 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
                 </div>
             </div>
 
+            {/* Total general del día: cada reserva se cuenta una sola vez aunque aparezca en más de una columna */}
+            <div data-testid="totals-unique" className="bg-white border rounded-lg p-3 text-sm text-gray-700 flex flex-wrap gap-x-4 gap-y-1">
+                <span className="font-semibold">Total del día (sin repetir):</span>
+                <span><b>{tUnique.reservations}</b> reservas</span>
+                <span><b>{tUnique.rooms}</b> habitaciones</span>
+                <span><b>{tUnique.declaredPassengers}</b> pasajeros previstos ({tUnique.adults} Ad.{tUnique.children ? ` + ${tUnique.children} Ni.` : ""})</span>
+                <span>{tUnique.registeredPeople} registrados nominalmente</span>
+                {overlapHolders.length > 0 && <span className="text-amber-700">{overlapHolders.length} titular(es) salen y llegan hoy en reservas distintas (posible cambio de habitación): revise que no se cuente dos veces.</span>}
+            </div>
+
             {/* Kanban Columns */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 lg:gap-6">
 
@@ -438,14 +438,20 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
                 <div className="space-y-3">
                     <h2 className="font-bold text-gray-700 flex items-center gap-2 pb-2 border-b-2 border-green-500 bg-white p-2 rounded-t-lg shadow-sm">
                         <LogIn className="text-green-600" size={20} />
-                        Llegan ({arrivals.length})
+                        Llegan pendientes ({arrivals.length})
                     </h2>
                     <Totals t={tArr} id="totals-arrivals" />
-                    {tDay.reservations !== tArr.reservations && (
-                        <p data-testid="totals-day" className="text-[11px] text-gray-500 px-2">Llegadas del día incluyendo las ya ingresadas: {tDay.reservations} reservas · {tDay.rooms} hab. · {tDay.declaredPassengers} pasajeros previstos.</p>
-                    )}
+                    <p data-testid="totals-day" className="text-[11px] text-gray-500 px-2">
+                        Acumulado de llegadas del día: {tArrAll.reservations} reservas · {tArrAll.rooms} hab. · {tArrAll.declaredPassengers} pasajeros previstos ({cls.arrivalsDone.length} ya ingresada{cls.arrivalsDone.length === 1 ? "" : "s"}, {cls.arrivalsPending.length} pendiente{cls.arrivalsPending.length === 1 ? "" : "s"}).
+                    </p>
                     <div className="space-y-3">
                         {arrivals.map(r => renderCard(r, "arrival"))}
+                        {cls.arrivalsDone.length > 0 && (
+                            <div data-testid="arrivals-done" className="text-xs text-gray-600 bg-gray-50 border rounded p-2">
+                                <b>Ya ingresadas ({cls.arrivalsDone.length})</b> · {tArrDone.declaredPassengers} pasajeros; se ven en «Hospedados»
+                                <ul className="mt-1 space-y-0.5">{cls.arrivalsDone.map(r => <li key={r.id} className="truncate">{r.room_name} · {r.guest_name}</li>)}</ul>
+                            </div>
+                        )}
                         {arrivals.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay llegadas pendientes hoy.</p>}
                     </div>
                 </div>
@@ -454,11 +460,17 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
                 <div className="space-y-3">
                     <h2 className="font-bold text-gray-700 flex items-center gap-2 pb-2 border-b-2 border-orange-500 bg-white p-2 rounded-t-lg shadow-sm">
                         <LogOut className="text-orange-600" size={20} />
-                        Salen ({departures.length})
+                        Salen pendientes ({departures.length})
                     </h2>
                     <Totals t={tDep} id="totals-departures" />
                     <div className="space-y-3">
                         {departures.map(r => renderCard(r, "departure"))}
+                        {cls.departuresDone.length > 0 && (
+                            <div data-testid="departures-done" className="text-xs text-gray-600 bg-gray-50 border rounded p-2">
+                                <b>Check-out realizado ({cls.departuresDone.length})</b> · {tDepDone.declaredPassengers} pasajeros
+                                <ul className="mt-1 space-y-0.5">{cls.departuresDone.map(r => <li key={r.id} className="truncate">{r.room_name} · {r.guest_name}</li>)}</ul>
+                            </div>
+                        )}
                         {departures.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay salidas pendientes hoy.</p>}
                     </div>
                 </div>
