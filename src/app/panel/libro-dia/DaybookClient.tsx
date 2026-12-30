@@ -8,14 +8,17 @@ import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import CheckoutDocDialog, { parseDocPending, type CheckoutDocInfo } from "@/components/docs/CheckoutDocDialog";
-import { Users, Clock, LogIn, LogOut, Coffee, FileText, CheckSquare, Pencil, Save, X, ExternalLink, CheckCircle } from "lucide-react";
+import { formatCurrencyCLP } from "@/lib/formatters";
+import { passengerBreakdown, discrepancyMessage, columnTotals, type DocState } from "@/lib/reservations/daybookPassengers";
+import { Users, AlertTriangle, Moon, BedDouble, Clock, LogIn, LogOut, Coffee, FileText, CheckSquare, Pencil, Save, X, ExternalLink, CheckCircle } from "lucide-react";
 
 type Props = {
     initialDate: string;
     entries: DaybookEntry[];
+    docStates?: Record<number, DocState> | null;
 };
 
-export default function DaybookClient({ initialDate, entries }: Props) {
+export default function DaybookClient({ initialDate, entries, docStates }: Props) {
     const router = useRouter();
     const [date, setDate] = useState(initialDate);
     const [updatingMap, setUpdatingMap] = useState<Record<number, boolean>>({});
@@ -156,6 +159,20 @@ export default function DaybookClient({ initialDate, entries }: Props) {
         // Note: For External, 'confirmed' is the active state usually.
     });
 
+    // Llegadas del día incluidas las que ya hicieron check-in (el contador «Llegan» solo muestra las pendientes de ingreso).
+    const arrivedToday = entries.filter(r => r.check_in === date && ["pending", "confirmed", "checked_in"].includes(r.status));
+    const tArr = columnTotals(arrivals), tDep = columnTotals(departures), tStay = columnTotals(staying), tDay = columnTotals(arrivedToday);
+
+    const Totals = ({ t, id }: { t: ReturnType<typeof columnTotals>; id: string }) => (
+        <p data-testid={id} className="text-xs text-gray-600 px-2 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+            <span><b>{t.reservations}</b> reserva{t.reservations === 1 ? "" : "s"}</span>
+            <span className="inline-flex items-center gap-1"><BedDouble size={12} /><b>{t.rooms}</b> hab.{t.externals ? ` + ${t.externals} deriv.` : ""}</span>
+            <span><b>{t.declaredPassengers}</b> pasajeros previstos ({t.adults} Ad.{t.children ? ` + ${t.children} Ni.` : ""})</span>
+            <span title="Titular + acompañantes registrados por nombre">{t.registeredPeople} registrados</span>
+            {t.withDiscrepancy > 0 && <span className="text-amber-700 inline-flex items-center gap-1"><AlertTriangle size={12} />{t.withDiscrepancy} con diferencia</span>}
+        </p>
+    );
+
     const formatDateShort = (isoDate: string) => {
         if (!isoDate) return "-";
         return format(parseISO(isoDate), "d 'de' MMMM", { locale: es });
@@ -165,6 +182,9 @@ export default function DaybookClient({ initialDate, entries }: Props) {
         const isUpdating = updatingMap[r.id];
         const isEditingInv = editingInvoiceId === r.id;
         const isInvoiced = r.invoice_status === "invoiced";
+        const pax = passengerBreakdown(r);
+        const warn = discrepancyMessage(pax);
+        const doc = docStates?.[r.id];
 
         return (
             <div key={r.id} className="bg-white border rounded-lg p-4 shadow-sm flex flex-col gap-3 relative overflow-hidden group">
@@ -220,9 +240,24 @@ export default function DaybookClient({ initialDate, entries }: Props) {
 
                 {/* INFO: Pax, Dates, Times */}
                 <div className="pl-2 text-xs text-gray-600 space-y-1 border-t border-b py-2 border-gray-100">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2" data-testid="pax">
                         <Users size={14} className="text-gray-400" />
-                        <span>{r.adults} Ad. {r.children ? `+ ${r.children} Ni.` : ""}</span>
+                        <span>{pax.declared} pasajero{pax.declared === 1 ? "" : "s"} ({pax.adults} Ad.{pax.children ? ` + ${pax.children} Ni.` : ""})</span>
+                    </div>
+                    {pax.companionNames.length > 0 && (
+                        <p className="text-gray-600 break-words" data-testid="companions">
+                            <span className="text-gray-400">Acompañantes: </span>{pax.companionNames.join(", ")}{pax.companionsRegistered > pax.companionNames.length ? ` (+${pax.companionsRegistered - pax.companionNames.length} sin nombre)` : ""}
+                        </p>
+                    )}
+                    {warn && (
+                        <p className="flex items-start gap-1 bg-amber-50 border border-amber-200 text-amber-800 rounded p-1.5" data-testid="pax-warning">
+                            <AlertTriangle size={12} className="mt-0.5 shrink-0" /><span>{warn}</span>
+                        </p>
+                    )}
+                    <div className="flex items-center gap-2" data-testid="nights">
+                        <Moon size={14} className="text-gray-400" />
+                        <span>{pax.nights} noche{pax.nights === 1 ? "" : "s"}</span>
+                        <span className="ml-auto font-bold text-gray-800" data-testid="amount">{formatCurrencyCLP(r.total_price)}</span>
                     </div>
                     {/* FECHAS */}
                     <div className="grid grid-cols-2 gap-2 mt-1">
@@ -272,6 +307,12 @@ export default function DaybookClient({ initialDate, entries }: Props) {
                                 "Pendiente Factura"
                             )}
                         </div>
+
+                        {doc && (
+                            <span data-testid="doc-state" className={`text-[10px] font-bold px-2 py-0.5 rounded border ${doc === "sin_pendientes" ? "bg-green-50 text-green-700 border-green-200" : "bg-amber-50 text-amber-800 border-amber-200"}`}>
+                                {doc === "pendiente" ? "Documentos pendientes" : doc === "revision" ? "Documentos: revisar empresa" : "Documentos sin pendientes"}
+                            </span>
+                        )}
 
                         {/* BTN MARCAR */}
                         {!isInvoiced && (
@@ -391,7 +432,7 @@ export default function DaybookClient({ initialDate, entries }: Props) {
             </div>
 
             {/* Kanban Columns */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 lg:gap-6">
 
                 {/* LLEGAN */}
                 <div className="space-y-3">
@@ -399,6 +440,10 @@ export default function DaybookClient({ initialDate, entries }: Props) {
                         <LogIn className="text-green-600" size={20} />
                         Llegan ({arrivals.length})
                     </h2>
+                    <Totals t={tArr} id="totals-arrivals" />
+                    {tDay.reservations !== tArr.reservations && (
+                        <p data-testid="totals-day" className="text-[11px] text-gray-500 px-2">Llegadas del día incluyendo las ya ingresadas: {tDay.reservations} reservas · {tDay.rooms} hab. · {tDay.declaredPassengers} pasajeros previstos.</p>
+                    )}
                     <div className="space-y-3">
                         {arrivals.map(r => renderCard(r, "arrival"))}
                         {arrivals.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay llegadas pendientes hoy.</p>}
@@ -411,6 +456,7 @@ export default function DaybookClient({ initialDate, entries }: Props) {
                         <LogOut className="text-orange-600" size={20} />
                         Salen ({departures.length})
                     </h2>
+                    <Totals t={tDep} id="totals-departures" />
                     <div className="space-y-3">
                         {departures.map(r => renderCard(r, "departure"))}
                         {departures.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay salidas pendientes hoy.</p>}
@@ -423,6 +469,7 @@ export default function DaybookClient({ initialDate, entries }: Props) {
                         <Coffee className="text-blue-600" size={20} />
                         Hospedados ({staying.length})
                     </h2>
+                    <Totals t={tStay} id="totals-staying" />
                     <div className="space-y-3">
                         {staying.map(r => renderCard(r, "stay"))}
                         {staying.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay huéspedes alojados.</p>}
