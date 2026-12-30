@@ -59,7 +59,7 @@ export default function Sidebar() {
             {/* Mobile Trigger */}
             <button
                 onClick={toggleSidebar}
-                className="md:hidden fixed top-4 left-4 z-50 p-2 bg-slate-900 text-white rounded shadow-lg"
+                className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-slate-900 text-white rounded shadow-lg"
             >
                 {isOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
@@ -67,14 +67,14 @@ export default function Sidebar() {
             {/* Overlay Mobile */}
             {isOpen && (
                 <div
-                    className="fixed inset-0 bg-black/50 z-40 md:hidden"
+                    className="fixed inset-0 bg-black/50 z-40 lg:hidden"
                     onClick={() => setIsOpen(false)}
                 />
             )}
 
             <aside
                 className={`
-                    fixed md:translate-x-0 top-0 left-0 z-40
+                    fixed lg:translate-x-0 top-0 left-0 z-40
                     h-screen w-64 bg-slate-900 text-slate-100 flex flex-col
                     transition-transform duration-300 ease-in-out
                     ${isOpen ? "translate-x-0" : "-translate-x-full"}

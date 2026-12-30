@@ -183,7 +183,7 @@ export default function TarifasPage() {
             </section>)}
 
             {/* Barra fija al pie: Guardar siempre visible */}
-            <div className="fixed bottom-0 left-0 right-0 md:left-64 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-6 py-3 flex items-center justify-end gap-3">
+            <div className="fixed bottom-0 left-0 right-0 lg:left-64 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-6 py-3 flex items-center justify-end gap-3">
                 <Link href="/panel/cotizaciones" className={backBtn}><ArrowLeft size={16} /> Volver a cotizaciones</Link>
                 <button onClick={save} disabled={saving} className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-sm font-medium disabled:opacity-50">
                     {saving ? "Guardando..." : "Guardar"}

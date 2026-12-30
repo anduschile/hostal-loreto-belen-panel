@@ -185,14 +185,14 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
 
                 {/* Header: Room & Guest */}
                 <div className="pl-2">
-                    <div className="flex justify-between items-start">
+                    <div className="flex justify-between items-start gap-2">
                         <div>
                             <span className="text-xs font-bold text-gray-500">
                                 {r.room_name}
                                 <span className="font-normal text-gray-400 mx-1">•</span>
                                 {r.room_id ? r.id : `#${r.id}`}
                             </span>
-                            <h3 className="font-bold text-gray-900 line-clamp-1 text-base">
+                            <h3 className="font-bold text-gray-900 break-words text-base">
                                 {r.guest_name || "Sin Huésped"}
                             </h3>
                             {/* EMPRESA & CONVENIO */}
@@ -432,7 +432,7 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
             </div>
 
             {/* Kanban Columns */}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 lg:gap-6">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-4 lg:gap-6 items-start">
 
                 {/* LLEGAN */}
                 <div className="space-y-3">
@@ -449,7 +449,7 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
                         {cls.arrivalsDone.length > 0 && (
                             <div data-testid="arrivals-done" className="text-xs text-gray-600 bg-gray-50 border rounded p-2">
                                 <b>Ya ingresadas ({cls.arrivalsDone.length})</b> · {tArrDone.declaredPassengers} pasajeros; se ven en «Hospedados»
-                                <ul className="mt-1 space-y-0.5">{cls.arrivalsDone.map(r => <li key={r.id} className="truncate">{r.room_name} · {r.guest_name}</li>)}</ul>
+                                <ul className="mt-1 space-y-0.5">{cls.arrivalsDone.map(r => <li key={r.id} className="break-words">{r.room_name} · {r.guest_name}</li>)}</ul>
                             </div>
                         )}
                         {arrivals.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay llegadas pendientes hoy.</p>}
@@ -468,7 +468,7 @@ export default function DaybookClient({ initialDate, entries, docStates }: Props
                         {cls.departuresDone.length > 0 && (
                             <div data-testid="departures-done" className="text-xs text-gray-600 bg-gray-50 border rounded p-2">
                                 <b>Check-out realizado ({cls.departuresDone.length})</b> · {tDepDone.declaredPassengers} pasajeros
-                                <ul className="mt-1 space-y-0.5">{cls.departuresDone.map(r => <li key={r.id} className="truncate">{r.room_name} · {r.guest_name}</li>)}</ul>
+                                <ul className="mt-1 space-y-0.5">{cls.departuresDone.map(r => <li key={r.id} className="break-words">{r.room_name} · {r.guest_name}</li>)}</ul>
                             </div>
                         )}
                         {departures.length === 0 && <p className="text-sm text-gray-400 italic py-8 text-center bg-gray-50 rounded border border-dashed">No hay salidas pendientes hoy.</p>}

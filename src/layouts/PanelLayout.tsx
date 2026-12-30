@@ -34,12 +34,12 @@ export default function PanelLayout({ children }: { children: React.ReactNode })
       <Sidebar />
 
       {/* Main Content Area */}
-      {/* Added md:ml-64 to push content to the right of fixed sidebar on desktop */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen transition-all duration-300 md:ml-64">
+      {/* Added lg:ml-64 to push content to the right of fixed sidebar on desktop */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen transition-all duration-300 lg:ml-64">
 
         {/* Header / Top bar placeholder */}
-        <header className="bg-white border-b border-gray-200 px-4 py-4 md:px-8 flex justify-end md:justify-between items-center sticky top-0 z-30">
-          <h2 className="text-lg font-semibold text-gray-800 hidden md:block">
+        <header className="bg-white border-b border-gray-200 px-4 py-4 md:px-8 flex justify-end lg:justify-between items-center sticky top-0 z-30">
+          <h2 className="text-lg font-semibold text-gray-800 hidden lg:block">
             Panel de Control
           </h2>
 
